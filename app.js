@@ -1,7 +1,8 @@
-import { InkPainter } from './ink-painter.js';
-import { Inkstone } from './inkstone.js';
-import { TactileAudio } from './tactile-audio.js';
-import { BrushCursor } from './brush-cursor.js';
+import { InkPainter } from './ink-painter.js?v=1.1.0';
+import { Inkstone } from './inkstone.js?v=1.1.0';
+import { TactileAudio } from './tactile-audio.js?v=1.1.0';
+import { BrushCursor } from './brush-cursor.js?v=1.1.0';
+import { WATER_DROP } from './ink-state.js?v=1.1.0';
 
 const $ = selector => document.querySelector(selector);
 const audio = new TactileAudio();
@@ -23,10 +24,10 @@ function toast(message) {
 
 function updateHint() {
   let stage = 'water';
-  let message = '연적을 눌러 벼루에 물을 놓으세요.';
+  let message = '짧게 눌러 한 방울. 길게 눌러 물을 더 놓으세요.';
   if (stoneState.water > 0) {
     stage = 'grind';
-    message = '벼루 위를 누른 채 천천히 먹을 갈아 보세요.';
+    message = '벼루의 젖은 부분을 누른 채 천천히 먹을 갈아 보세요.';
   }
   if (stoneState.ready) {
     stage = 'dip';
@@ -69,6 +70,10 @@ const painter = new InkPainter($('#paper'), {
 const stone = new Inkstone($('#inkstone'), {
   onChange(state) {
     stoneState = state;
+    const surface = $('#inkstone');
+    surface.dataset.waterVolume = state.water.toFixed(5);
+    surface.dataset.pigmentMass = state.pigment.toFixed(5);
+    surface.dataset.concentration = state.concentration.toFixed(5);
     $('#density-meter').style.width = `${state.concentration * 100}%`;
     $('#density-text').textContent = state.water ? tone(state.concentration) : '준비 전';
     $('#ink-tone').textContent = state.water ? tone(state.concentration) : '먹을 기다리는 중';
@@ -120,17 +125,73 @@ $('.ink-station').append($('#toast'));
 $('#toast').classList.add('instruction-slip');
 
 document.addEventListener('pointerdown', () => { if (sound) audio.unlock(); }, { passive: true });
-$('#water-button').addEventListener('click', () => {
-  stone.addWater();
-  audio.drop();
-  const button = $('#water-button');
-  button.classList.remove('drop-animation');
-  void button.offsetWidth;
-  button.classList.add('drop-animation');
+// An actual dose is added for every drop. A held dropper adds a succession of
+// smaller drops; release, cancellation and backgrounding always close it.
+const waterButton = $('#water-button');
+let pourTimer = 0, pourPointer = null, pouring = false, lastPourAt = -Infinity;
+function pourDrop(amount = WATER_DROP) {
+  const before = stone.getState().water;
+  const after = stone.addWater(amount);
+  if (after.water > before) {
+    audio.drop();
+    lastPourAt = performance.now();
+  }
+  return after.water < .995;
+}
+function stopPour() {
+  clearTimeout(pourTimer);
+  pourTimer = 0;
+  pouring = false;
+  const pointer = pourPointer;
+  pourPointer = null;
+  waterButton.classList.remove('pouring');
+  if (pointer !== null && waterButton.hasPointerCapture?.(pointer)) waterButton.releasePointerCapture(pointer);
+}
+function beginPour() {
+  if (pouring) return;
+  pouring = true;
+  waterButton.classList.add('pouring');
+  if (!pourDrop()) { stopPour(); return; }
+  const trickle = () => {
+    if (!pouring) return;
+    if (!pourDrop(WATER_DROP * .5)) { stopPour(); return; }
+    pourTimer = setTimeout(trickle, 145);
+  };
+  pourTimer = setTimeout(trickle, 330);
+}
+waterButton.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || pouring) return;
+  event.preventDefault();
+  waterButton.focus({ preventScroll: true });
+  pourPointer = event.pointerId;
+  waterButton.setPointerCapture?.(event.pointerId);
+  beginPour();
 });
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  waterButton.addEventListener(type, event => {
+    if (event.pointerId === pourPointer) stopPour();
+  });
+}
+waterButton.addEventListener('keydown', event => {
+  if (event.key !== ' ' && event.key !== 'Enter') return;
+  event.preventDefault();
+  if (!event.repeat) beginPour();
+});
+waterButton.addEventListener('keyup', event => {
+  if (event.key !== ' ' && event.key !== 'Enter') return;
+  event.preventDefault();
+  stopPour();
+});
+// Assistive technology may activate a button without pointer or key events.
+waterButton.addEventListener('click', event => {
+  if (event.detail === 0 && !pouring && performance.now() - lastPourAt > 400) pourDrop();
+});
+waterButton.addEventListener('blur', stopPour);
+window.addEventListener('blur', stopPour);
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopPour(); });
 $('#grind-mode').addEventListener('click', () => {
   stone.setMode('grind');
-  if (stoneState.water) $('#ritual-hint').textContent = '벼루 위를 누른 채 천천히 먹을 갈아 보세요.';
+  if (stoneState.water) $('#ritual-hint').textContent = '벼루의 젖은 부분을 누른 채 천천히 먹을 갈아 보세요.';
 });
 $('#dip-button').addEventListener('click', () => { stone.setMode('brush'); stone.dip(); });
 $('#reset-stone').addEventListener('click', () => { stone.reset(); toast('벼루를 비웠습니다.'); });
@@ -246,5 +307,5 @@ document.querySelectorAll('dialog').forEach(dialog => dialog.addEventListener('c
   const rect = dialog.getBoundingClientRect();
   if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
 }));
-window.addEventListener('pagehide', () => { audio.destroy(); cursor.hide(); });
+window.addEventListener('pagehide', () => { stopPour(); audio.destroy(); cursor.hide(); });
 updatePainter(painter.getState());

@@ -22,7 +22,9 @@
 .workbench{min-height:100svh;padding:44px 3.5vw 72px;grid-template-columns:minmax(0,1fr) minmax(240px,285px);gap:clamp(28px,3.2vw,57px);align-items:center}
 .paper-workspace{padding:0}.paper-frame{--paper-rotation:-.6deg;transform:rotate(var(--paper-rotation));transform-origin:50% 50%;background:transparent;box-shadow:none;filter:drop-shadow(1px 2px 1px #0a0b084f) drop-shadow(3px 6px 5px #080a0755)}
 .paper-frame:after,.paper-shadow,.paper-corner{display:none}
-#paper{clip-path:polygon(.05% .1%,8% .04%,17% .13%,27% .02%,38% .12%,49% .05%,60% 0,72% .1%,83% .02%,93% .12%,99.93% .06%,99.98% 11%,99.89% 23%,100% 35%,99.9% 47%,99.97% 59%,99.88% 72%,100% 84%,99.93% 99.91%,91% 99.98%,80% 99.87%,68% 99.98%,56% 99.9%,45% 100%,32% 99.9%,20% 99.98%,9% 99.88%,.08% 99.95%,.02% 87%,.12% 75%,0 64%,.08% 52%,.01% 39%,.1% 27%,.02% 14%)}
+/* The drawing and exported PNG share their own translucent fibre boundary. */
+#paper{clip-path:none;background:transparent}
+.paper-frame{filter:drop-shadow(.5px 1.5px .6px #130d0661) drop-shadow(2px 4px 4px #0e0b084f)}
 .ink-station{padding-top:0;padding-bottom:98px}.object-caption,.stone-caption{display:none}.tool-layout{height:535px}.water-button{left:25px;top:-8px}.dropper-object{transform:rotate(-6deg)}.water-button:hover .dropper-object{transform:translateY(-2px) rotate(-8deg)}.dip-tool{right:-5px;top:-21px}.brush-object{transform:rotate(7deg)}.inkstone-wrap{top:144px}.grind-tool{top:477px;left:3px;min-height:56px}.grind-tool .inkstick-object{display:block;position:static;width:164px;height:56px;max-width:none;object-fit:contain;background:none;border:0;border-radius:0;box-shadow:none;transform:rotate(-7deg);filter:drop-shadow(3px 5px 3px #090b0766);margin:0;transition:opacity .12s,transform .18s}.grind-tool:hover .inkstick-object{transform:translateY(-1px) rotate(-6deg)}.grind-tool.held .inkstick-object{opacity:0}.seal-button{top:478px;right:20px}.seal-object{transform:rotate(8deg)}.seal-button:hover .seal-object{transform:translateY(-1px) rotate(10deg)}
 .instruction-slip{position:absolute;left:4px;top:562px;width:254px;min-height:65px;margin:0;padding:13px 18px 14px;background:#e6d9b7 url('./assets/hanji-fine.webp') center/cover;color:#574a34;box-shadow:1px 2px 2px #0c0b073b,3px 6px 7px #080a0647;transform:rotate(2deg);clip-path:polygon(.2% .5%,24% .1%,48% .8%,75% .2%,99.5% .4%,99.8% 36%,99.5% 70%,99.9% 99.5%,77% 99.8%,51% 99.2%,23% 99.8%,.3% 99.4%,0 68%,.5% 34%)}
 #ritual-hint{font-family:MukHand,var(--serif);font-size:22px;font-weight:400;line-height:1.45;color:#574a34;text-align:center;letter-spacing:0;margin:0;max-width:none;min-height:0}.instruction-slip[hidden]{display:none!important}
@@ -41,3 +43,8 @@ body.preparing .workbench,body.preparing .tool-tray-toggle{opacity:0;pointer-eve
 .toast.instruction-slip.show{opacity:1;transform:rotate(2deg)}
 @media(max-width:980px){.toast.instruction-slip,.toast.instruction-slip.show{transform:rotate(-3deg)}}
 @media(max-width:560px){.tool-tray .header-actions{gap:8px}.tool-tray .header-actions .icon-button{width:44px;height:44px}.tool-tray .header-actions .icon-button+.icon-button{margin-left:0}.tool-tray .quiet-button,.tool-tray .save-button,.tool-tray .brush-choice{min-height:44px}.tool-tray .view-actions .icon-button{width:44px;height:44px}.toast.instruction-slip,.toast.instruction-slip.show{transform:rotate(-2deg)}}
+
+/* A held dropper stays tilted until the user's hand is released. */
+.water-button{touch-action:none}
+.water-button.pouring .dropper-object{animation:none;transform:translate(4px,6px) rotate(17deg)}
+@media(prefers-reduced-motion:reduce){.water-button .dropper-object{transition:none}}

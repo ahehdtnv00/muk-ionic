@@ -1,4 +1,5 @@
-import { clamp, randomFromSeed, mousePressure, brushResponse, consumeInk, angleToward, resampleSegment, inkFlow, mapCanvasPoint, evaporateBrush, smoothNoise1D } from './ink-math.js';
+import { clamp, randomFromSeed, mousePressure, brushResponse, consumeInk, angleToward, resampleSegment, inkFlow, mapCanvasPoint, evaporateBrush, smoothNoise1D } from './ink-math.js?v=1.1.0';
+import { createPaperEdge, drawPaperMask, shadePaperEdge, paperContains } from './paper-edge.js?v=1.1.0';
 
 const W = 1600;
 const H = 1000;
@@ -18,8 +19,9 @@ export class InkPainter {
     this.canvas.width = W; this.canvas.height = H;
     this.canvas.style.touchAction = 'none';
     this.canvas.setAttribute('aria-label', '한지. 벼루에서 먹을 묻힌 뒤 붓으로 그리세요.');
-    this.ctx = canvas.getContext('2d', { alpha: false });
-    this.paper = layer(); this.base = layer(); this.ink = layer(); this.live = layer(); this.wet = layer();
+    this.ctx = canvas.getContext('2d', { alpha: true });
+    this.paper = layer(); this.paperMask = layer();
+    this.base = layer(); this.ink = layer(); this.live = layer(); this.wet = layer();
     this.paperKind = 'hanji'; this.kind = 'round'; this.size = 32;
     this.paperTexture = null; this.textureRevision = 0;
     this.load = 0; this.concentration = .8; this.wetness = .65;
@@ -166,9 +168,11 @@ export class InkPainter {
     }, 1000);
   }
   _localPoint(event) {
-    return mapCanvasPoint({ clientX: event.clientX, clientY: event.clientY,
+    const point = mapCanvasPoint({ clientX: event.clientX, clientY: event.clientY,
       rect: this.canvas.getBoundingClientRect(), width: this.canvas.clientWidth,
       height: this.canvas.clientHeight, rotation: this.canvasRotation });
+    point.inside = point.inside && paperContains(this.paperEdge, point.x, point.y);
+    return point;
   }
   _cursor(event) {
     if (!this.options.onCursor) return;
@@ -200,6 +204,7 @@ export class InkPainter {
   }
   _down(event) {
     if (!this.enabled || event.button > 0 || this.painting) return;
+    if (!this._localPoint(event).inside) return;
     event.preventDefault();
     this._evaporate();
     if (this._isDry() || this.concentration <= .002) { this._emit(); this.options.onNeedInk?.(); return; }
@@ -501,6 +506,9 @@ export class InkPainter {
   }
   _makePaper() {
     const ctx = this.paper.getContext('2d'), rng = randomFromSeed(71391);
+    this.paperEdge = createPaperEdge(W, H, this.paperKind);
+    drawPaperMask(this.paperMask.getContext('2d'), this.paperEdge);
+    ctx.clearRect(0, 0, W, H);
     const tile = document.createElement('canvas'); tile.width = 256; tile.height = 256;
     const tc = tile.getContext('2d'), data = tc.createImageData(256, 256);
     const color = this.paperKind === 'smooth' ? [248, 246, 240] : [246, 241, 227];
@@ -528,10 +536,19 @@ export class InkPainter {
         ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + length * .5, y + (rng() - .5) * 3, x + length, y + (rng() - .5) * 4); ctx.stroke();
       }
     }
+    shadePaperEdge(ctx, this.paperEdge);
   }
   _render() {
     if (this.destroyed) return;
+    this.ctx.save();
+    this.ctx.globalCompositeOperation = 'source-over';
+    this.ctx.clearRect(0, 0, W, H);
     this.ctx.drawImage(this.paper, 0, 0); this.ctx.drawImage(this.wet, 0, 0);
     this.ctx.drawImage(this.ink, 0, 0); this.ctx.drawImage(this.live, 0, 0);
+    // The exported canvas is this same composite. Erasing an old stroke, changing
+    // paper or placing a seal cannot leave ink beyond the deckled sheet.
+    this.ctx.globalCompositeOperation = 'destination-in';
+    this.ctx.drawImage(this.paperMask, 0, 0);
+    this.ctx.restore();
   }
 }

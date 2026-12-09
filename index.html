@@ -25,7 +25,7 @@
   <link rel="preload" href="./assets/desk-wood.webp" as="image">
   <link rel="preload" href="./assets/hanji-fine.webp" as="image">
   <link rel="preload" href="./assets/inkstone.webp" as="image">
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./style.css?v=1.1.0">
   <link rel="stylesheet" href="./brush-cursor.css">
 </head>
 <body class="preparing" aria-busy="true">
@@ -47,10 +47,8 @@
   <main class="workbench">
     <section class="paper-workspace" aria-label="그리는 공간">
       <div class="paper-frame" id="paper-frame">
-        <div class="paper-shadow" aria-hidden="true"></div>
         <canvas id="paper" width="1600" height="1000" aria-label="한지 그림판. 준비한 붓으로 자유롭게 그려 보세요."></canvas>
         <div class="paper-invitation sr-only" id="paper-invitation"><p id="invitation-title">한지</p><span id="invitation-text">벼루에서 먹을 준비한 뒤 그려 보세요.</span></div>
-        <div class="paper-corner" aria-hidden="true"></div>
       </div>
       <div class="sr-only"><span id="paper-label">한지</span><span id="paper-description">먹이 스며드는 종이</span><span id="stroke-count">그린 획 없음</span></div>
     </section>
@@ -58,7 +56,7 @@
     <aside class="ink-station" aria-labelledby="station-title">
       <h1 id="station-title" class="sr-only">먹을 준비하는 도구</h1>
       <div class="tool-layout">
-        <button id="water-button" class="water-button object-tool" aria-label="연적으로 벼루에 물 한 방울 넣기" title="물 한 방울 넣기">
+        <button id="water-button" class="water-button object-tool" aria-label="연적: 짧게 눌러 한 방울, 길게 눌러 물 더 놓기" title="연적: 짧게 눌러 한 방울, 길게 눌러 물 더 놓기">
           <img class="dropper-object" src="./assets/water-dropper.webp" alt="" draggable="false" aria-hidden="true">
           <span class="object-caption">연적</span>
         </button>
@@ -114,8 +112,8 @@
     <form method="dialog"><button class="dialog-close icon-button" aria-label="안내 닫기"><svg><use href="#i-close"/></svg></button></form>
     <h2>붓을 들기 전에</h2>
     <ol class="help-steps">
-      <li><h3>물을 놓습니다</h3><p>연적을 누르면 벼루에 물이 떨어집니다. 물을 더할수록 먹빛이 옅어집니다.</p></li>
-      <li><h3>먹을 갑니다</h3><p>벼루 위를 누른 채 천천히 문질러 보세요. 움직인 만큼 물이 짙은 먹으로 변합니다.</p></li>
+      <li><h3>물을 놓습니다</h3><p>짧게 누르면 한 방울, 길게 누르면 물을 더 놓습니다. 물이 많을수록 같은 양의 먹도 옅어집니다.</p></li>
+      <li><h3>먹을 갑니다</h3><p>벼루의 젖은 부분에 먹봉을 대고 천천히 문질러 보세요. 물이 흐르며 먹 입자가 퍼집니다. 마른 부분을 문지를 때는 먼저 위쪽의 물에 먹봉을 적셔 주세요.</p></li>
       <li><h3>붓을 적십니다</h3><p>벼루 옆의 붓을 누르면 먹을 머금습니다. 붓이 마르면 다시 적셔 주세요.</p></li>
       <li><h3>한지에 그립니다</h3><p>종이 위를 누른 채 움직여 보세요. 젖은 붓은 번지고, 마른 붓은 결을 남깁니다.</p></li>
     </ol>
@@ -134,6 +132,6 @@
     </form>
   </dialog>
   <noscript>이 작업실은 브라우저의 JavaScript가 켜져 있어야 사용할 수 있습니다.</noscript>
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=1.1.0"></script>
 </body>
 </html>

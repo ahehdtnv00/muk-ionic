@@ -1,4 +1,5 @@
-import { createInkState, inkMetrics, addWaterToInk, grindInk, loadBrushFromInk, clamp } from './ink-state.js';
+import { createInkState, inkMetrics, addWaterToInk, grindInk, loadBrushFromInk, clamp, WATER_DROP } from './ink-state.js?v=1.1.0';
+import { InkFluid } from './ink-fluid.js?v=1.1.0';
 
 const W = 480;
 const H = 400;
@@ -73,10 +74,22 @@ export class Inkstone {
     if (!canvas.hasAttribute('aria-label')) canvas.setAttribute('aria-label', '벼루. 물을 넣은 뒤 드래그하거나 방향키로 먹을 갈 수 있습니다. 붓 모드에서는 눌러 먹을 묻힙니다.');
     this.active = false;
     this.pointerId = null;
-    this.point = { x: 260, y: 235 };
+    this.point = { x: 239, y: 81 };
+    this.target = { ...this.point };
+    this.velocity = { x: 0, y: 0 };
+    this.pressure = .7;
     this.angle = -0.32;
-    this.ripples = [];
-    this.trails = [];
+    this.fluid = new InkFluid();
+    this.fluidCanvas = document.createElement('canvas');
+    this.fluidCanvas.width = this.fluid.columns;
+    this.fluidCanvas.height = this.fluid.rows;
+    this.fluidContext = this.fluidCanvas.getContext('2d');
+    this.fluidPixels = this.fluidContext.createImageData(this.fluid.columns, this.fluid.rows);
+    this.drops = [];
+    this.lastTick = 0;
+    this.lastInput = 0;
+    this.wakeUntil = 0;
+    this.lastEmit = 0;
     this.waterAt = -10000;
     this.lastHint = -10000;
     this.frame = 0;
@@ -96,6 +109,12 @@ export class Inkstone {
       blur: () => this.stop(),
     };
     for (const [type, handler] of Object.entries(this.handlers)) canvas.addEventListener(type, handler);
+    this.visibilityHandler = () => {
+      this.lastTick = 0;
+      if (document.hidden) { this.stop(); if (this.frame) cancelAnimationFrame(this.frame); this.frame = 0; }
+      else this.invalidate();
+    };
+    document.addEventListener('visibilitychange', this.visibilityHandler);
     this.draw(performance.now());
     this.emit();
   }
@@ -105,6 +124,16 @@ export class Inkstone {
     const height = image?.naturalHeight || image?.height || 0;
     if (image && (!width || !height || image.complete === false)) return false;
     this.stoneImage = image || null;
+    this.stonePixels = null;
+    if (image) {
+      // Sampling this local material provides real background refraction under
+      // the changing liquid surface. It is cached once, never read each frame.
+      const source = document.createElement('canvas');
+      source.width = W; source.height = H;
+      const material = source.getContext('2d', { willReadFrequently: true });
+      material.drawImage(image, 0, 0, W, H);
+      try { this.stonePixels = material.getImageData(0, 0, W, H).data; } catch { /* A foreign texture can still use reflected light. */ }
+    }
     this.point = this.constrain(this.point);
     this.invalidate();
     return true;
@@ -155,7 +184,7 @@ export class Inkstone {
     return texture;
   }
 
-  getState() { return inkMetrics(this.state); }
+  getState() { return { ...inkMetrics(this.state), surface: this.fluid.totals() }; }
   emit() { this.options.onChange?.(this.getState()); }
 
   hint(message) {
@@ -166,15 +195,19 @@ export class Inkstone {
     }
   }
 
-  addWater() {
-    if (this.state.water >= 0.99) {
+  addWater(amount = WATER_DROP, point = null) {
+    if (this.state.water >= 0.999999) {
       this.hint('벼루에 물이 충분합니다. 이제 먹을 갈아 보세요.');
       return this.getState();
     }
-    this.state = addWaterToInk(this.state);
+    const before = this.state.water;
+    this.state = addWaterToInk(this.state, amount);
+    const accepted = this.state.water - before;
+    if (accepted <= 0) return this.getState();
     this.waterAt = performance.now();
-    const well = this.wellCenter();
-    this.ripple(well.x, well.y, 1.2);
+    const well = point && Number.isFinite(point.x) && Number.isFinite(point.y) ? this.constrain(point) : this.wellCenter();
+    this.drops.push({ x: well.x, y: well.y, amount: accepted, time: this.waterAt, duration: this.reducedMotion ? 0 : 280 });
+    this.wakeUntil = this.waterAt + 9000;
     this.emit();
     this.invalidate();
     return this.getState();
@@ -194,9 +227,12 @@ export class Inkstone {
       this.hint(this.state.water < 0.008 ? '먼저 벼루에 물을 한 방울 넣어 주세요.' : '먹을 조금 더 갈면 붓에 묻힐 수 있습니다.');
       return null;
     }
+    this.flushDrops();
+    this.fluid.removeFraction(next.state.water / Math.max(.000001, this.state.water));
     this.state = next.state;
     const well = this.wellCenter();
-    this.ripple(well.x, well.y + 6, 1.4);
+    this.fluid.impulse(well.x, well.y + 6, .6);
+    this.wakeUntil = performance.now() + 3800;
     this.emit();
     this.options.onLoadInk?.(next.ink);
     this.invalidate();
@@ -207,8 +243,10 @@ export class Inkstone {
     const mode = this.state.mode;
     this.stop();
     this.state = { ...createInkState(), mode };
-    this.trails = [];
-    this.ripples = [];
+    this.fluid.reset();
+    this.drops = [];
+    this.lastTick = 0;
+    this.wakeUntil = 0;
     this.waterAt = -10000;
     this.emit();
     this.invalidate();
@@ -248,8 +286,17 @@ export class Inkstone {
     }
     this.active = true;
     this.pointerId = event.pointerId;
-    this.point = this.constrain(point);
-    this.lastMove = performance.now();
+    this.flushDrops();
+    this.target = this.constrain(point);
+    const local = this.fluid.sample(this.target.x, this.target.y);
+    // A dry grinding bed is first wetted by the inkstick's dipped end.
+    // The short travel from the reservoir carries actual water, not a decal.
+    this.point = local.wetness > .2 ? { ...this.target } : this.wellCenter();
+    this.velocity = { x: 0, y: 0 };
+    this.fluid.pickUp(this.point.x, this.point.y);
+    this.pressure = event.pointerType === 'pen' ? clamp(event.pressure, 0, 1) : .7;
+    this.lastMove = this.lastInput = performance.now();
+    this.wakeUntil = this.lastInput + 9000;
     this.canvas.setPointerCapture?.(event.pointerId);
     this.canvas.style.cursor = 'grabbing';
     this.options.onGrinding?.({ speed: 0, active: true });
@@ -257,37 +304,18 @@ export class Inkstone {
   }
 
   rub(point, pressure = 0.7, elapsed = 20) {
-    const next = this.constrain(point);
-    const dx = next.x - this.point.x;
-    const dy = next.y - this.point.y;
-    const distance = Math.hypot(dx, dy);
-    const speed = distance / Math.max(4, elapsed) * 1000;
-    if (distance > 0.15) {
-      const old = { ...this.point };
-      this.state = grindInk(this.state, { distance, speed, pressure });
-      this.angle = -0.32 + Math.sin(Math.atan2(dy, dx)) * 0.16;
-      const now = performance.now();
-      this.trails.push({ from: old, to: next, time: now, width: 5 + pressure * 7 });
-      if (this.trails.length > 100) this.trails.splice(0, this.trails.length - 100);
-      if (now - (this.lastRipple || 0) > 100) {
-        this.ripple(next.x, next.y, 0.35);
-        this.lastRipple = now;
-      }
-      this.point = next;
-      this.emit();
-      this.options.onGrinding?.({ speed: Math.min(1500, speed), active: true });
-    }
+    this.target = this.constrain(point);
+    this.pressure = clamp(pressure);
+    this.lastInput = performance.now();
+    this.wakeUntil = this.lastInput + 9000;
     this.invalidate();
   }
 
   move(event) {
     if (!this.active || event.pointerId !== this.pointerId) return;
     event.preventDefault();
-    const events = event.getCoalescedEvents?.() || [];
-    const all = events.length ? events : [event];
     const now = performance.now();
-    const interval = Math.max(4, now - this.lastMove) / all.length;
-    for (const point of all) this.rub(this.position(point), point.pointerType === 'pen' ? clamp(point.pressure, 0.1, 1) : 0.7, interval);
+    this.rub(this.position(event), event.pointerType === 'pen' ? clamp(event.pressure) : .7, Math.max(4, now - this.lastMove));
     this.lastMove = now;
   }
 
@@ -300,10 +328,12 @@ export class Inkstone {
     const wasActive = this.active;
     const pointer = this.pointerId;
     this.active = false;
+    this.velocity = { x: 0, y: 0 };
+    this.fluid.releaseTool(this.point.x, this.point.y);
     this.pointerId = null;
     if (pointer !== null && this.canvas.hasPointerCapture?.(pointer)) this.canvas.releasePointerCapture(pointer);
     this.canvas.style.cursor = this.state.mode === 'brush' ? 'pointer' : 'grab';
-    if (wasActive) this.options.onGrinding?.({ speed: 0, active: false });
+    if (wasActive) { this.options.onGrinding?.({ speed: 0, active: false }); this.emit(); }
     this.invalidate();
   }
 
@@ -312,6 +342,7 @@ export class Inkstone {
     event.preventDefault();
     if (this.state.mode === 'brush') { if (!event.repeat) this.dip(); return; }
     if (this.state.water < 0.008) { this.hint('먼저 물을 한 방울 넣어 주세요.'); return; }
+    if (!this.active) { this.flushDrops(); this.point = this.wellCenter(); this.fluid.pickUp(this.point.x, this.point.y); }
     this.active = true;
     this.keyboardPhase += 0.48;
     this.rub({ x: 238 + Math.cos(this.keyboardPhase) * 61, y: 223 + Math.sin(this.keyboardPhase) * 61 }, 0.7, event.repeat ? 35 : 80);
@@ -321,18 +352,57 @@ export class Inkstone {
     if ([' ', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) this.stop();
   }
 
-  ripple(x, y, strength) {
-    if (!this.reducedMotion) this.ripples.push({ x, y, strength, time: performance.now() });
-    if (this.ripples.length > 16) this.ripples.shift();
+  flushDrops() {
+    for (const drop of this.drops) this.fluid.addWater(drop.amount, drop.x, drop.y);
+    this.drops = [];
+  }
+
+  advanceTool(dt, now) {
+    if (!this.active) return;
+    const material = inkMetrics(this.state);
+    const dx = this.target.x - this.point.x, dy = this.target.y - this.point.y;
+    const old = { ...this.point };
+    const local = this.fluid.sample(old.x, old.y);
+    const carried = this.fluid.carriedWater / (this.fluid.capacity * .003);
+    const wetness = clamp(local.wetness + carried);
+    const grit = .9 + Math.sin(old.x * .83 + old.y * .57) * Math.cos(old.x * .31 - old.y * .41) * .07;
+    const drag = 13 + material.resistance * 9 + (1 - wetness) * 7;
+    const damping = Math.exp(-drag * dt);
+    this.velocity.x = (this.velocity.x + dx * 240 * dt) * damping;
+    this.velocity.y = (this.velocity.y + dy * 240 * dt) * damping;
+    const next = this.constrain({ x: old.x + this.velocity.x * dt, y: old.y + this.velocity.y * dt });
+    const distance = Math.hypot(next.x - old.x, next.y - old.y);
+    this.point = next;
+    if (distance < .025) return;
+    const speed = distance / Math.max(.001, dt);
+    this.fluid.wetContact(next.x, next.y, distance);
+    const before = this.state.pigment;
+    this.state = grindInk(this.state, { distance, speed, pressure: this.pressure, contactWetness: wetness, friction: grit });
+    this.fluid.addPigment(this.state.pigment - before, next.x, next.y, 6 + this.pressure * 5);
+    this.fluid.stir(next.x, next.y, this.velocity.x, this.velocity.y, this.pressure, dt);
+    const desiredAngle = -.32 + clamp(this.velocity.x / 650, -.15, .15) + clamp(this.velocity.y / 800, -.09, .09);
+    this.angle += (desiredAngle - this.angle) * (1 - Math.exp(-dt * 12));
+    if (now - this.lastEmit > 65) { this.emit(); this.lastEmit = now; }
+    this.options.onGrinding?.({ speed: Math.min(1500, speed), pressure: this.pressure, resistance: material.resistance, active: true });
   }
 
   invalidate() {
-    if (this.frame || this.destroyed) return;
+    if (this.frame || this.destroyed || document.hidden) return;
     this.frame = requestAnimationFrame(now => {
       this.frame = 0;
+      const dt = this.lastTick ? Math.min(.04, (now - this.lastTick) / 1000) : 1 / 60;
+      this.lastTick = now;
+      for (let i = this.drops.length - 1; i >= 0; i--) {
+        const drop = this.drops[i];
+        if (now - drop.time >= drop.duration) { this.fluid.addWater(drop.amount, drop.x, drop.y); this.drops.splice(i, 1); }
+      }
+      this.advanceTool(dt, now);
+      this.fluid.step(dt);
       this.draw(now);
-      const moving = this.active || this.ripples.length || this.trails.length || now - this.waterAt < 650;
-      if (moving && !this.reducedMotion) this.invalidate();
+      const toolMoving = this.active && Math.hypot(this.target.x - this.point.x, this.target.y - this.point.y) > .1;
+      const moving = toolMoving || this.drops.length || (now < this.wakeUntil && this.fluid.activity > .0003);
+      if (moving) this.invalidate();
+      else this.lastTick = 0;
     });
   }
 
@@ -456,101 +526,103 @@ export class Inkstone {
       if (!this.stoneImage) this.drawStick(ctx, 387, 319, 0.06, false);
     }
 
-    const dropAge = now - this.waterAt;
-    if (dropAge >= 0 && dropAge < 340 && !this.reducedMotion) {
-      const progress = dropAge / 340;
-      const well = this.wellCenter();
-      const startY = Math.max(0, well.y - 96);
-      const y = startY + (well.y - startY) * progress * progress;
+    for (const drop of this.drops) {
+      if (!drop.duration) continue;
+      const progress = clamp((now - drop.time) / drop.duration);
+      const x = drop.x - 57 * (1 - progress);
+      const y = drop.y - 100 * (1 - progress * progress);
+      const size = 1.8 + Math.sqrt(drop.amount) * 3.4;
       ctx.save();
-      ctx.shadowColor = 'rgba(188,210,210,.18)';
-      ctx.shadowBlur = 9;
-      ctx.fillStyle = 'rgba(198,217,211,.75)';
+      ctx.translate(x, y);
+      ctx.rotate(-.24);
+      const bead = ctx.createRadialGradient(-size * .35, -size * .55, .2, 0, 0, size * 2.3);
+      bead.addColorStop(0, 'rgba(238,241,221,.94)');
+      bead.addColorStop(.3, 'rgba(166,188,184,.66)');
+      bead.addColorStop(.7, 'rgba(72,100,101,.4)');
+      bead.addColorStop(1, 'rgba(15,38,39,.16)');
+      ctx.fillStyle = bead;
       ctx.beginPath();
-      ctx.ellipse(well.x, y, 2.5, 5.5 - progress * 2, 0, 0, TAU);
+      ctx.ellipse(0, 0, size, size * (1.5 + progress * .7), 0, 0, TAU);
       ctx.fill();
       ctx.restore();
-    }
-    if (this.reducedMotion) {
-      this.ripples = [];
-      this.trails = [];
     }
   }
 
   drawWater(ctx, state, now) {
-    const depth = Math.sqrt(state.water);
-    const density = state.concentration;
-    const photo = !!this.stoneImage;
-    const well = this.wellCenter();
-    const alpha = photo ? 0.035 + density * (0.24 + depth * 0.23) : 0.38 + depth * 0.45;
-    const wash = ctx.createRadialGradient(238, photo ? 164 : 181, 16, 239, 218, photo ? 162 : 137);
-    wash.addColorStop(0, `rgba(${Math.round(27 - density * 23)},${Math.round(43 - density * 35)},${Math.round(40 - density * 33)},${alpha})`);
-    wash.addColorStop(0.7, `rgba(3,8,6,${(photo ? 0.025 + density * 0.31 : 0.14 + density * 0.6) * depth})`);
-    wash.addColorStop(1, 'rgba(3,9,8,0)');
-    ctx.fillStyle = wash;
-    ctx.fillRect(122, photo ? 29 : 72, 232, photo ? 351 : 274);
+    const fluid = this.fluid, { columns: nx, rows: ny, h, p, bed, mask, wet } = fluid;
+    const pixels = this.fluidPixels.data, photo = this.stonePixels;
+    const cellX = fluid.bounds.width / nx, cellY = fluid.bounds.height / ny;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const n = j * nx + i, k = n * 4, depth = h[n], soot = p[n];
+      if (!mask[n] || depth < .000001 && wet[n] < .01 && soot < .00001) { pixels[k + 3] = 0; continue; }
+      const coverage = clamp(depth / .008);
+      const residue = 1 - Math.exp(-soot * 29);
+      const optical = soot / Math.max(.0000001, soot + .32 * depth);
+      const surface = bed[n] + depth;
+      const left = i > 0 && mask[n - 1] ? bed[n - 1] + h[n - 1] : surface;
+      const right = i + 1 < nx && mask[n + 1] ? bed[n + 1] + h[n + 1] : surface;
+      const up = j > 0 && mask[n - nx] ? bed[n - nx] + h[n - nx] : surface;
+      const down = j + 1 < ny && mask[n + nx] ? bed[n + nx] + h[n + nx] : surface;
+      const sx = (left - right) * 8, sy = (up - down) * 8;
+      const length = Math.sqrt(sx * sx + sy * sy + 1), normalX = sx / length, normalY = sy / length, normalZ = 1 / length;
+      const worldX = fluid.bounds.x + (i + .5) * cellX, worldY = fluid.bounds.y + (j + .5) * cellY;
+      const refractX = clamp(Math.round(worldX + normalX * (3 + depth * 7)), 0, W - 1);
+      const refractY = clamp(Math.round(worldY + normalY * (3 + depth * 7)), 0, H - 1);
+      const at = (refractY * W + refractX) * 4;
+      const transmission = Math.exp(-depth * .38 - soot * 24);
+      const underR = photo ? photo[at] : 40, underG = photo ? photo[at + 1] : 44, underB = photo ? photo[at + 2] : 42;
+      // An upper-left window appears as a broad, imperfect reflection. Its
+      // projected shape is displaced by the current water normals, not time.
+      const ex = i / nx + normalX * 1.05, ey = j / ny + normalY * .86;
+      const window = Math.exp(-(((ex - .27) / .36) ** 4) - (((ey - .105) / .061) ** 4));
+      const sky = Math.exp(-(((ex - .35) / .6) ** 2) - (((ey - .13) / .19) ** 2));
+      const specular = Math.pow(Math.max(0, normalX * -.22 + normalY * -.3 + normalZ * .928), 44);
+      const fresnel = .025 + .62 * Math.pow(1 - normalZ, 3);
+      const reflected = coverage * clamp(fresnel + window * .55 + sky * .08 + specular * .28, 0, .82);
+      const alpha = clamp(Math.max(coverage, residue * .9, wet[n] * .09));
+      const darkR = 4 + underR * transmission * .91, darkG = 5 + underG * transmission * .93, darkB = 4 + underB * transmission * .94;
+      pixels[k] = darkR * (1 - reflected) + 195 * reflected;
+      pixels[k + 1] = darkG * (1 - reflected) + 207 * reflected;
+      pixels[k + 2] = darkB * (1 - reflected) + 197 * reflected;
+      pixels[k + 3] = alpha * 255;
+    }
+    this.fluidContext.putImageData(this.fluidPixels, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this.fluidCanvas, fluid.bounds.x, fluid.bounds.y, fluid.bounds.width, fluid.bounds.height);
+    this.drawMeniscus(ctx);
+  }
 
-    const pool = ctx.createLinearGradient(0, well.y - 46, 0, well.y + 49);
-    const a = Math.round(39 * (1 - density) + 3);
-    const poolAlpha = photo ? 0.075 + depth * 0.1 + density * 0.74 : 0.96;
-    pool.addColorStop(0, `rgba(${a + 1},${a + 8},${a + 6},${poolAlpha * 0.82})`);
-    pool.addColorStop(0.46, `rgba(${a},${a + 5},${a + 4},${poolAlpha})`);
-    pool.addColorStop(1, `rgba(${a + 4},${a + 8},${a + 6},${poolAlpha * 0.9})`);
-    ctx.fillStyle = pool;
-    ctx.beginPath();
-    ctx.ellipse(well.x, well.y, (photo ? 82 : 72) + depth * 19, (photo ? 35 : 38) + depth * 12, 0, 0, TAU);
-    ctx.fill();
-    if (photo) {
-      // The same broad upper-left light as the photographed stone, reflected in
-      // liquid rather than outlined around it. The pool boundary clips the sheen.
-      ctx.save();
-      ctx.clip();
-      ctx.translate(well.x - 31, well.y - 16);
-      ctx.rotate(-0.18);
-      ctx.scale(1, 0.34);
-      const reflection = ctx.createRadialGradient(-5, -2, 0, 0, 0, 70);
-      const shine = (0.085 + depth * 0.035) * (0.85 + density * 0.15);
-      reflection.addColorStop(0, `rgba(183,192,176,${shine})`);
-      reflection.addColorStop(0.38, `rgba(170,182,168,${shine * 0.5})`);
-      reflection.addColorStop(1, 'rgba(170,182,168,0)');
-      ctx.fillStyle = reflection;
-      ctx.fillRect(-72, -72, 144, 144);
-      ctx.restore();
+  drawMeniscus(ctx) {
+    const f = this.fluid, nx = f.columns, ny = f.rows, h = f.h;
+    const dx = f.bounds.width / nx, dy = f.bounds.height / ny;
+    const threshold = .0035;
+    const dark = new Path2D(), light = new Path2D();
+    // Marching the actual wet/dry boundary gives every puddle its own contact
+    // edge. Nothing expands as a pre-drawn circle or loops after settling.
+    for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+      const a = j * nx + i;
+      if (!f.mask[a]) continue;
+      const v0 = h[a], v1 = h[a + 1], v2 = h[a + nx + 1], v3 = h[a + nx];
+      const high = Math.max(v0, v1, v2, v3), low = Math.min(v0, v1, v2, v3);
+      if (high < threshold || low >= threshold) continue;
+      const values = [v0, v1, v2, v3];
+      const corners = [[i + .5, j + .5], [i + 1.5, j + .5], [i + 1.5, j + 1.5], [i + .5, j + 1.5]];
+      const cuts = [];
+      for (let edge = 0; edge < 4; edge++) {
+        const next = (edge + 1) % 4;
+        if ((values[edge] >= threshold) === (values[next] >= threshold)) continue;
+        const t = (threshold - values[edge]) / (values[next] - values[edge]);
+        cuts.push({ x: f.bounds.x + (corners[edge][0] + (corners[next][0] - corners[edge][0]) * t) * dx, y: f.bounds.y + (corners[edge][1] + (corners[next][1] - corners[edge][1]) * t) * dy });
+      }
+      for (let n = 0; n + 1 < cuts.length; n += 2) {
+        dark.moveTo(cuts[n].x, cuts[n].y); dark.lineTo(cuts[n + 1].x, cuts[n + 1].y);
+        const faceLight = h[a + 1] - h[a - 1] + (h[a + nx] - h[a - nx]) * 1.2;
+        if (faceLight > .0004) { light.moveTo(cuts[n].x, cuts[n].y); light.lineTo(cuts[n + 1].x, cuts[n + 1].y); }
+      }
     }
-    ctx.strokeStyle = `rgba(149,167,158,${photo ? 0.035 + depth * 0.06 : 0.09 + (1 - density) * 0.08})`;
-    ctx.lineWidth = 0.7;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(well.x - 2, well.y - 1.5, (photo ? 80 : 69) + depth * 19, (photo ? 34 : 37) + depth * 12, 0, Math.PI * 1.06, Math.PI * 1.62);
-    ctx.strokeStyle = `rgba(210,220,209,${photo ? 0.035 + depth * 0.075 : 0.1 + depth * 0.12})`;
-    ctx.lineWidth = photo ? 0.65 : 1.1;
-    ctx.stroke();
-
-    ctx.save();
-    ctx.lineCap = 'round';
-    this.trails = this.trails.filter(trail => now - trail.time < 1800);
-    for (const trail of this.trails) {
-      const fade = 1 - (now - trail.time) / 1800;
-      ctx.strokeStyle = `rgba(1,3,2,${fade * (0.09 + density * 0.13)})`;
-      ctx.lineWidth = trail.width;
-      ctx.beginPath();
-      ctx.moveTo(trail.from.x, trail.from.y);
-      ctx.lineTo(trail.to.x, trail.to.y);
-      ctx.stroke();
-      ctx.strokeStyle = `rgba(155,179,161,${fade * 0.055})`;
-      ctx.lineWidth = 0.7;
-      ctx.stroke();
-    }
-    this.ripples = this.ripples.filter(ripple => now - ripple.time < 1400);
-    for (const ripple of this.ripples) {
-      const age = (now - ripple.time) / 1400;
-      ctx.strokeStyle = `rgba(187,207,196,${(1 - age) * 0.13 * ripple.strength})`;
-      ctx.lineWidth = 0.6;
-      ctx.beginPath();
-      ctx.ellipse(ripple.x, ripple.y, 5 + age * 52, 2.5 + age * 29, 0, 0, TAU);
-      ctx.stroke();
-    }
-    ctx.restore();
+    ctx.strokeStyle = 'rgba(4,12,10,.35)'; ctx.lineWidth = .75; ctx.stroke(dark);
+    ctx.strokeStyle = 'rgba(199,216,201,.48)'; ctx.lineWidth = .7; ctx.stroke(light);
   }
 
   drawStick(ctx, x, y, angle, pressed) {
@@ -689,7 +761,8 @@ export class Inkstone {
     if (this.frame) cancelAnimationFrame(this.frame);
     for (const [type, handler] of Object.entries(this.handlers)) this.canvas.removeEventListener(type, handler);
     this.options.onGrinding?.({ speed: 0, active: false });
-    this.ripples = [];
-    this.trails = [];
+    this.drops = [];
+    this.fluid.reset();
+    document.removeEventListener('visibilitychange', this.visibilityHandler);
   }
 }
