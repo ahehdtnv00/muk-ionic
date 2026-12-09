@@ -1,0 +1,8 @@
+{
+  "name": "muk-ionic",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "An interactive Korean ink, inkstone and brush studio.",
+  "scripts": { "test": "node --test tests/*.test.mjs" }
+}

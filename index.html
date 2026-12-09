@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#211f1a">
+  <title>먹 · MUK — 붓과 벼루의 작업실</title>
+  <meta name="description" content="물 한 방울, 먹을 가는 손길, 한지 위의 한 획. 직접 먹을 갈고 붓에 묻혀 그리는 디지털 문방사우. Ionic Studio.">
+  <link rel="canonical" href="https://ahehdtnv00.github.io/muk-ionic/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ko_KR">
+  <meta property="og:site_name" content="먹 · MUK · Ionic Studio">
+  <meta property="og:title" content="먹 · MUK — 붓과 벼루의 작업실">
+  <meta property="og:description" content="물을 놓고, 먹을 갈고, 마음을 그리다. 손끝으로 만나는 디지털 문방사우.">
+  <meta property="og:url" content="https://ahehdtnv00.github.io/muk-ionic/">
+  <meta property="og:image" content="https://ahehdtnv00.github.io/muk-ionic/cover.jpg">
+  <meta property="og:image:alt" content="오래된 나무 책상 위 한지에 쓴 먹, 벼루와 붓">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="먹 · MUK — 붓과 벼루의 작업실">
+  <meta name="twitter:image" content="https://ahehdtnv00.github.io/muk-ionic/cover.jpg">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="./assets/desk-wood.webp" as="image">
+  <link rel="preload" href="./assets/hanji-fine.webp" as="image">
+  <link rel="preload" href="./assets/inkstone.webp" as="image">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./brush-cursor.css">
+</head>
+<body class="preparing" aria-busy="true">
+  <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+    <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 3s-6 7-6 11a6 6 0 0 0 12 0c0-4-6-11-6-11Z"/><path d="M9 14c0 2 1 3 3 3"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="m8 5-5 5 5 5M3 10h10a7 7 0 0 1 0 14" transform="translate(0 -2)"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m16 5 5 5-5 5m5-5H11a7 7 0 0 0 0 14" transform="translate(0 -2)"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h12l3 3v15H4V3Z"/><path d="M8 3v6h8V3M8 21v-7h8v7"/></symbol>
+    <symbol id="i-paper" viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5Z"/><path d="M15 3v5h4M9 12h6M9 16h6"/></symbol>
+    <symbol id="i-brush" viewBox="0 0 24 24"><path d="m10 14 8-11 3 2-9 11M10 14c-4-1-4 4-7 5 5 3 10 1 9-3Z"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4ZM17 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4ZM17 9l5 6m0-6-5 6"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  </defs></svg>
+
+
+
+  <main class="workbench">
+    <section class="paper-workspace" aria-label="그리는 공간">
+      <div class="paper-frame" id="paper-frame">
+        <div class="paper-shadow" aria-hidden="true"></div>
+        <canvas id="paper" width="1600" height="1000" aria-label="한지 그림판. 준비한 붓으로 자유롭게 그려 보세요."></canvas>
+        <div class="paper-invitation sr-only" id="paper-invitation"><p id="invitation-title">한지</p><span id="invitation-text">벼루에서 먹을 준비한 뒤 그려 보세요.</span></div>
+        <div class="paper-corner" aria-hidden="true"></div>
+      </div>
+      <div class="sr-only"><span id="paper-label">한지</span><span id="paper-description">먹이 스며드는 종이</span><span id="stroke-count">그린 획 없음</span></div>
+    </section>
+
+    <aside class="ink-station" aria-labelledby="station-title">
+      <h1 id="station-title" class="sr-only">먹을 준비하는 도구</h1>
+      <div class="tool-layout">
+        <button id="water-button" class="water-button object-tool" aria-label="연적으로 벼루에 물 한 방울 넣기" title="물 한 방울 넣기">
+          <img class="dropper-object" src="./assets/water-dropper.webp" alt="" draggable="false" aria-hidden="true">
+          <span class="object-caption">연적</span>
+        </button>
+        <div class="inkstone-wrap">
+          <canvas id="inkstone" width="480" height="400" tabindex="0" aria-label="벼루. 물을 넣은 후 누른 채 문질러 먹을 갑니다. 키보드는 방향키 또는 스페이스를 누르세요."></canvas>
+          <span id="stone-label" class="stone-caption">마른 벼루</span>
+        </div>
+        <button id="grind-mode" class="grind-tool object-tool active" aria-label="먹봉으로 먹 갈기" aria-pressed="true" title="먹봉을 들고 벼루에서 문질러 보세요">
+          <img class="inkstick-object" src="./assets/inkstick.webp" alt="" draggable="false" aria-hidden="true">
+          <span class="object-caption">먹봉</span>
+        </button>
+        <button id="dip-button" class="dip-tool object-tool" aria-label="붓에 먹 묻히기" title="붓에 먹 묻히기" disabled>
+          <img class="brush-object" src="./assets/brush.webp" alt="" draggable="false" aria-hidden="true">
+          <span class="object-caption">붓 적시기</span>
+        </button>
+        <button id="seal-button" class="seal-button object-tool" aria-label="낙관 찍기" title="낙관 찍기"><span class="seal-object" aria-hidden="true"><span>印</span></span><span class="object-caption">낙관</span></button>
+      </div>
+      <div id="instruction-slip" class="instruction-slip"><p id="ritual-hint" class="ritual-hint" role="status" aria-live="polite">연적을 눌러 물을 놓으세요.</p></div>
+
+      <div class="sr-only" aria-live="off"><span id="ink-tone">먹을 기다리는 중</span><span id="density-text">준비 전</span><i id="density-meter"></i><span id="load-text">비어 있음</span><i id="load-meter"></i></div>
+    </aside>
+  </main>
+
+  <button id="tool-tray-toggle" class="tool-tray-toggle" type="button" aria-label="작업 도구 메뉴 열기" aria-expanded="false" aria-controls="tool-tray" title="작업 도구"><span class="drawer-pull" aria-hidden="true"></span></button>
+  <section id="tool-tray" class="tool-tray" aria-label="작업 도구" hidden>
+    <nav class="header-actions" aria-label="작업실 메뉴">
+      <button id="help-button" class="quiet-button">사용법</button>
+      <button id="undo-button" class="icon-button" aria-label="되돌리기" title="되돌리기 (Ctrl+Z)" disabled><svg><use href="#i-undo"/></svg></button>
+      <button id="redo-button" class="icon-button" aria-label="다시 실행" title="다시 실행 (Ctrl+Shift+Z)" disabled><svg><use href="#i-redo"/></svg></button>
+      <button id="new-paper" class="quiet-button">새 종이</button>
+      <button id="save-button" class="save-button"><span>저장</span></button>
+    </nav>
+      <div class="paper-settings">
+        <div class="brush-choices" role="group" aria-label="붓 종류">
+          <button class="brush-choice active" data-brush="round" aria-pressed="true">중봉</button>
+          <button class="brush-choice" data-brush="fine" aria-pressed="false">세필</button>
+          <button class="brush-choice" data-brush="flat" aria-pressed="false">넓은 붓</button>
+        </div>
+        <div class="brush-size"><label for="brush-size">굵기 <output id="size-output">45</output></label><input id="brush-size" type="range" min="8" max="70" value="45" aria-label="붓의 크기"></div>
+        <div class="paper-select-wrap"><label for="paper-select" class="sr-only">종이</label><select id="paper-select"><option value="hanji">한지</option><option value="smooth">화선지</option></select></div>
+        <div class="view-actions">
+          <button id="sound-button" class="icon-button" aria-label="소리 켜기" title="소리 켜기" aria-pressed="false"><svg><use href="#i-mute"/></svg></button>
+          <button id="focus-button" class="icon-button" aria-label="감상 모드" title="감상 모드" aria-pressed="false"><svg><use href="#i-focus"/></svg></button>
+        </div>
+      </div>
+      <button id="reset-stone" class="text-button reset-stone">벼루 비우기</button>
+  </section>
+
+  <button id="exit-focus" class="exit-focus" hidden><svg><use href="#i-close"/></svg>작업실로</button>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <dialog id="help-dialog" class="studio-dialog">
+    <form method="dialog"><button class="dialog-close icon-button" aria-label="안내 닫기"><svg><use href="#i-close"/></svg></button></form>
+    <h2>붓을 들기 전에</h2>
+    <ol class="help-steps">
+      <li><h3>물을 놓습니다</h3><p>연적을 누르면 벼루에 물이 떨어집니다. 물을 더할수록 먹빛이 옅어집니다.</p></li>
+      <li><h3>먹을 갑니다</h3><p>벼루 위를 누른 채 천천히 문질러 보세요. 움직인 만큼 물이 짙은 먹으로 변합니다.</p></li>
+      <li><h3>붓을 적십니다</h3><p>벼루 옆의 붓을 누르면 먹을 머금습니다. 붓이 마르면 다시 적셔 주세요.</p></li>
+      <li><h3>한지에 그립니다</h3><p>종이 위를 누른 채 움직여 보세요. 젖은 붓은 번지고, 마른 붓은 결을 남깁니다.</p></li>
+    </ol>
+    <p class="help-note">마우스는 움직임의 속도에, 펜은 필압에 반응합니다. 저장을 누르면 그림을 PNG 파일로 간직할 수 있습니다.</p>
+    <p class="shortcuts">Ctrl / ⌘ + Z 되돌리기 · Ctrl / ⌘ + Shift + Z 다시 실행<br>[ / ] 붓 크기 · Esc 감상 모드 닫기</p>
+    <form method="dialog"><button class="dialog-primary">시작하기</button></form>
+  </dialog>
+
+  <dialog id="seal-dialog" class="studio-dialog seal-dialog">
+    <form id="seal-form">
+      <button type="button" class="dialog-close icon-button" id="seal-close" aria-label="낙관 창 닫기"><svg><use href="#i-close"/></svg></button>
+      <h2>작은 이름을 남깁니다</h2>
+      <p class="dialog-copy">종이 오른쪽 아래에 찍을 글자를 적어 주세요.</p>
+      <div class="seal-entry"><span class="seal-preview" id="seal-preview">서준</span><label>낙관 글자<input id="seal-text" type="text" maxlength="4" value="" placeholder="이름 1–4글자" autocomplete="off" required></label></div>
+      <button type="submit" class="dialog-primary">낙관 찍기</button>
+    </form>
+  </dialog>
+  <noscript>이 작업실은 브라우저의 JavaScript가 켜져 있어야 사용할 수 있습니다.</noscript>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

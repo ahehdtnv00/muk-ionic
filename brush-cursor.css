@@ -1,0 +1,8 @@
+.brush-cursor{position:fixed;width:160px;height:360px;pointer-events:none;z-index:40;opacity:0;transform-origin:80px 340px;will-change:transform;filter:drop-shadow(7px 9px 3px #211a1242)}
+.brush-cursor.visible{opacity:1}.brush-cursor.touching{filter:drop-shadow(2px 3px 1.2px #211a1230)}
+.brush-cursor canvas{display:block;pointer-events:none;user-select:none}
+.brush-in-hand .dip-tool .brush-object{visibility:hidden}
+.grind-tool.held .inkstick-object{opacity:0}
+.dip-animation .brush-object{animation:dip-brush .65s ease-in-out}
+@keyframes dip-brush{0%,100%{transform:rotate(8deg)}45%{transform:translate(-22px,18px) rotate(-9deg)}}
+@media(prefers-reduced-motion:reduce){.dip-animation .brush-object{animation:none}}
