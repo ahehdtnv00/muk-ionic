@@ -48,3 +48,9 @@ body.preparing .workbench,body.preparing .tool-tray-toggle{opacity:0;pointer-eve
 .water-button{touch-action:none}
 .water-button.pouring .dropper-object{animation:none;transform:translate(4px,6px) rotate(17deg)}
 @media(prefers-reduced-motion:reduce){.water-button .dropper-object{transition:none}}
+
+/* Resting bristles keep the stain they picked up; the handle retains its colour. */
+.dip-tool{touch-action:none}
+.dip-tool .brush-inked{position:absolute;left:50%;top:0;pointer-events:none;opacity:var(--brush-stain,0);filter:brightness(.13) saturate(.6);mask-image:linear-gradient(to bottom,transparent var(--brush-ink-front,87%),#000 96%);-webkit-mask-image:linear-gradient(to bottom,transparent var(--brush-ink-front,87%),#000 96%)}
+.brush-dipping .dip-tool .brush-object{visibility:hidden}
+.brush-dipping #inkstone{cursor:none}

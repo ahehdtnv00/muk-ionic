@@ -9,10 +9,10 @@ const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, Number.isFinite(v) ? 
 const EPS = 1e-8;
 
 export class InkFluid {
-  constructor({ columns = 68, rows = 104, capacity = 650 } = {}) {
+  constructor({ columns = 80, rows = 120, capacity = null } = {}) {
     this.columns = Math.max(20, Math.min(80, columns | 0));
     this.rows = Math.max(28, Math.min(120, rows | 0));
-    this.capacity = capacity;
+    this.capacity = Number.isFinite(capacity) && capacity > 0 ? capacity : 650 * this.columns * this.rows / (68 * 104);
     this.bounds = { x: 123, y: 24, width: 228, height: 355 };
     this.length = this.columns * this.rows;
     for (const key of ['h', 'p', 'bed', 'u', 'v', 'qx', 'qy', 'out', 'dh', 'dp']) this[key] = new Float64Array(this.length);
@@ -37,7 +37,7 @@ export class InkFluid {
       const rough = Math.sin(i * 1.313 + j * .617) * Math.cos(j * .923 - i * .413) * .002;
       // A hollow reservoir at the top; a gently inclined grinding bed below.
       this.bed[n] = y < 129 ? Math.min(.39, .015 + bowl * .27) + rough
-        : .38 + (y - 129) * .00062 + ((x - 238) / 110) ** 2 * .045 + rough;
+        : .38 + (y - 129) * .00018 + ((x - 238) / 110) ** 2 * .033 + rough;
       if (!this.mask[n]) this.bed[n] = 10;
     }
   }
@@ -71,10 +71,10 @@ export class InkFluid {
     amount = clamp(amount, 0, 1);
     if (!amount) return;
     const mass = amount * this.capacity;
-    this._kernel(x, y, 11 + Math.sqrt(amount) * 18, (n, weight, dx, dy) => {
+    this._kernel(x, y, 17 + Math.sqrt(amount) * 21, (n, weight, dx, dy) => {
       this.h[n] += mass * weight;
-      this.u[n] += dx * Math.min(5, Math.sqrt(amount) * 17);
-      this.v[n] += dy * Math.min(5, Math.sqrt(amount) * 17);
+      this.u[n] += dx * Math.min(2.2, Math.sqrt(amount) * 7);
+      this.v[n] += dy * Math.min(2.2, Math.sqrt(amount) * 7);
     });
     this.activity = 1;
   }
@@ -92,6 +92,22 @@ export class InkFluid {
     const n = j * this.columns + i;
     const h = this.h[n], p = this.p[n];
     return { depth: h, pigment: p, concentration: p / Math.max(EPS, p + .32 * h), wetness: clamp(h / .025), vx: this.u[n], vy: this.v[n], bed: this.bed[n] };
+  }
+
+  wettestPoint(preferred = { x: 239, y: 81 }) {
+    // Find a finite area of liquid, not a wet-looking stain. A little preference
+    // for the original point prevents the brush destination jittering between
+    // individual cells as a ripple crosses the reservoir.
+    let score = 0, chosen = { ...preferred };
+    for (let j = 1; j < this.rows - 1; j++) for (let i = 1; i < this.columns - 1; i++) {
+      const n = j * this.columns + i;
+      if (!this.mask[n] || this.h[n] < .001) continue;
+      const point = this.world(i, j);
+      const depth = (this.h[n] * 4 + this.h[n - 1] + this.h[n + 1] + this.h[n - this.columns] + this.h[n + this.columns]) / 8;
+      const value = depth / (1 + Math.hypot(point.x - preferred.x, point.y - preferred.y) * .0015);
+      if (value > score) { score = value; chosen = point; }
+    }
+    return chosen;
   }
 
   // The wetted end carries a small real quantity across dry parts of the bed.
@@ -165,7 +181,7 @@ export class InkFluid {
     if (dt <= 0) return;
     const { columns: nx, rows: ny, h, p, bed, mask, u, v, qx, qy, out, dh, dp } = this;
     out.fill(0); dh.fill(0); dp.fill(0); qx.fill(0); qy.fill(0);
-    const gravity = 110;
+    const gravity = 82;
     let kinetic = 0;
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
       const a = j * nx + i;
@@ -175,7 +191,7 @@ export class InkFluid {
         if ((axis ? j === ny - 1 : i === nx - 1) || !mask[b] || h[a] + h[b] < .000003) { velocity[a] = 0; continue; }
         const surfaceA = h[a] + bed[a], surfaceB = h[b] + bed[b];
         const mixture = (p[a] + p[b]) / Math.max(EPS, h[a] + h[b]);
-        const resistance = 2.2 + 10 * mixture / (mixture + .4);
+        const resistance = 3.5 + 11 * mixture / (mixture + .35);
         let speed = (velocity[a] - gravity * (surfaceB - surfaceA) * dt) * Math.exp(-resistance * dt);
         speed = clamp(speed, -16, 16);
         const donor = speed >= 0 ? a : b, receiver = speed >= 0 ? b : a;

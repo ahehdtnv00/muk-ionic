@@ -25,8 +25,8 @@
   <link rel="preload" href="./assets/desk-wood.webp" as="image">
   <link rel="preload" href="./assets/hanji-fine.webp" as="image">
   <link rel="preload" href="./assets/inkstone.webp" as="image">
-  <link rel="stylesheet" href="./style.css?v=1.1.0">
-  <link rel="stylesheet" href="./brush-cursor.css">
+  <link rel="stylesheet" href="./style.css?v=1.2.0">
+  <link rel="stylesheet" href="./brush-cursor.css?v=1.2.0">
 </head>
 <body class="preparing" aria-busy="true">
   <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
@@ -68,7 +68,7 @@
           <img class="inkstick-object" src="./assets/inkstick.webp" alt="" draggable="false" aria-hidden="true">
           <span class="object-caption">먹봉</span>
         </button>
-        <button id="dip-button" class="dip-tool object-tool" aria-label="붓에 먹 묻히기" title="붓에 먹 묻히기" disabled>
+        <button id="dip-button" class="dip-tool object-tool" aria-label="붓에 먹 묻히기: 길게 누르면 속까지 적십니다" title="붓을 길게 누르면 속까지 적셔집니다" disabled>
           <img class="brush-object" src="./assets/brush.webp" alt="" draggable="false" aria-hidden="true">
           <span class="object-caption">붓 적시기</span>
         </button>
@@ -114,7 +114,7 @@
     <ol class="help-steps">
       <li><h3>물을 놓습니다</h3><p>짧게 누르면 한 방울, 길게 누르면 물을 더 놓습니다. 물이 많을수록 같은 양의 먹도 옅어집니다.</p></li>
       <li><h3>먹을 갑니다</h3><p>벼루의 젖은 부분에 먹봉을 대고 천천히 문질러 보세요. 물이 흐르며 먹 입자가 퍼집니다. 마른 부분을 문지를 때는 먼저 위쪽의 물에 먹봉을 적셔 주세요.</p></li>
-      <li><h3>붓을 적십니다</h3><p>벼루 옆의 붓을 누르면 먹을 머금습니다. 붓이 마르면 다시 적셔 주세요.</p></li>
+      <li><h3>붓을 적십니다</h3><p>붓을 짧게 누르면 끝을 적시고, 길게 누르면 속까지 먹을 머금습니다. 여러 번 담가도 조금씩 더 채워집니다. 붓을 든 상태에서는 벼루의 먹에 직접 대고 있어도 됩니다.</p></li>
       <li><h3>한지에 그립니다</h3><p>종이 위를 누른 채 움직여 보세요. 젖은 붓은 번지고, 마른 붓은 결을 남깁니다.</p></li>
     </ol>
     <p class="help-note">마우스는 움직임의 속도에, 펜은 필압에 반응합니다. 저장을 누르면 그림을 PNG 파일로 간직할 수 있습니다.</p>
@@ -132,6 +132,6 @@
     </form>
   </dialog>
   <noscript>이 작업실은 브라우저의 JavaScript가 켜져 있어야 사용할 수 있습니다.</noscript>
-  <script type="module" src="./app.js?v=1.1.0"></script>
+  <script type="module" src="./app.js?v=1.2.0"></script>
 </body>
 </html>

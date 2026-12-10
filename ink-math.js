@@ -30,25 +30,37 @@ export function mousePressure(speed = 0) {
   return .74 - .15 * velocity / (velocity + 1.6);
 }
 
-export const inkFlow = wetness => clamp((clamp(wetness) - .025) / .135);
+export const inkFlow = wetness => {
+  const film = clamp((clamp(wetness) - .003) / .35);
+  return film * film * (3 - 2 * film);
+};
 export function evaporateBrush(wetness, seconds) {
-  const remaining = Math.max(0, clamp(wetness) - clamp(seconds, 0, 3600) / 240);
-  return remaining <= .025 ? 0 : remaining;
+  // Compatibility for a single film. The painter uses separate belly/tip
+  // masses; even this fallback loses moisture over minutes rather than seconds.
+  const remaining = Math.max(0, Math.sqrt(clamp(wetness)) - clamp(seconds, 0, 7200) / 2400);
+  return remaining ** 2 <= .003 ? 0 : remaining ** 2;
 }
 
-export function brushResponse({ size = 30, kind = 'round', pressure = .5, speed = 0, load = 1, wetness = .6, concentration = .8 } = {}) {
+// Optical density is applied once per complete stroke, after the bristles have
+// built their contact mask. Otherwise repeated hair samples turn pale ink black.
+export const inkOpacity = concentration => clamp(-Math.expm1(-4.1 * clamp(concentration)), 0, .985);
+
+export function brushResponse({ size = 30, kind = 'round', pressure = .5, speed = 0, load = 1, wetness = .6, tipWetness = wetness, concentration = .8 } = {}) {
   pressure = clamp(pressure, .025, 1);
   speed = clamp(speed, 0, 8);
   load = clamp(load);
   wetness = clamp(wetness);
+  tipWetness = clamp(tipWetness);
   concentration = clamp(concentration);
   size = clamp(size, 8, 70);
   const shape = kind === 'fine' ? .4 : kind === 'flat' ? 1.15 : 1;
   const width = Math.max(.7, size * shape * (.14 + .86 * pressure ** .72) / (1 + speed * .022));
-  const flow = inkFlow(wetness);
-  const dryness = clamp((1 - load) * .86 + (1 - wetness) * .5 - .2 + (1 - flow) * .62);
-  const opacity = load > 0 ? clamp((1 - Math.exp(-3.4 * concentration)) * (.08 + .92 * Math.sqrt(load)) * flow ** .75, 0, .97) : 0;
-  return { width, opacity, dryness, pressure, wetness, load, flow };
+  const flow = inkFlow(tipWetness);
+  // Saturation decides how long the brush lasts. Tip supply decides when hairs
+  // separate. Neither should uniformly gray a fresh, partly filled brush.
+  const dryness = clamp((1 - flow) ** 1.18 * .86 + Math.max(0, .3 - tipWetness) * .36);
+  const opacity = load > .0001 ? inkOpacity(concentration) * flow ** .4 : 0;
+  return { width, opacity, dryness, pressure, wetness, tipWetness, load, flow };
 }
 
 export function consumeInk(load, distance, width, wetness = .6, pressure = .5) {

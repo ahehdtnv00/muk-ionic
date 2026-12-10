@@ -8,7 +8,10 @@ export const MAX_PIGMENT = 0.9;
 export const clamp = (value, min = 0, max = 1) => Math.max(min, Math.min(max, Number.isFinite(value) ? value : min));
 
 const OPTICAL_DENSITY_SCALE = 0.32;
-const ABRASION_YIELD = 0.000035;
+// A short session is time-compressed for a screen, while the same travelled
+// contact and material balance are retained. A handful of slow passes should
+// prepare ink; rapidly waving over a dry stone should not.
+const ABRASION_YIELD = 0.000082;
 const nonnegative = value => Number.isFinite(value) ? Math.max(0, value) : 0;
 
 export function createInkState() {
@@ -33,7 +36,7 @@ export function inkMetrics(state = {}) {
     solidsFraction,
     viscosity,
     resistance,
-    ready: water >= 0.008 && pigment >= 0.004 && concentration >= 0.045,
+    ready: water >= 0.0002 && pigment >= 0.00005 && concentration >= 0.025,
     mode: state.mode === 'brush' ? 'brush' : 'grind',
     grindProgress: concentration,
     grindDistance: nonnegative(state.grindDistance),
@@ -77,10 +80,17 @@ export function grindInk(state, {
   };
 }
 
-export function loadBrushFromInk(state) {
+export function loadBrushFromInk(state, { duration = 0.25, maxWater = Infinity, contact = 1 } = {}) {
   const current = inkMetrics(state);
   if (!current.ready) return { state: { ...state }, ink: null };
-  const transferWater = Math.min(current.water * 0.08, 0.0045);
+  // The reservoir supplies a measured amount, never a reset-to-full flag.
+  // Dense ink moves more slowly into the hair bundle, but its pigment remains
+  // in the same proportion as the liquid taken. maxWater is the brush's room.
+  const seconds = clamp(duration, 0, 5);
+  const room = maxWater === Infinity ? Infinity : nonnegative(maxWater);
+  const uptakeRate = 0.016 / Math.sqrt(1 + current.solidsFraction * 2.4);
+  const transferWater = Math.min(current.water, room, uptakeRate * seconds * clamp(contact));
+  if (!(transferWater > 0.00000001)) return { state: { ...state }, ink: null };
   const remainingRatio = (current.water - transferWater) / current.water;
   return {
     state: { ...state, water: current.water - transferWater, pigment: current.pigment * remainingRatio },
@@ -89,6 +99,7 @@ export function loadBrushFromInk(state) {
       wetness: clamp(0.97 - current.concentration * 0.37, 0.55, 0.97),
       transferredWater: transferWater,
       transferredPigment: current.pigment * (1 - remainingRatio),
+      duration: seconds,
     },
   };
 }

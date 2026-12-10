@@ -1,5 +1,6 @@
-import { clamp, randomFromSeed, mousePressure, brushResponse, consumeInk, angleToward, resampleSegment, inkFlow, mapCanvasPoint, evaporateBrush, smoothNoise1D } from './ink-math.js?v=1.1.0';
-import { createPaperEdge, drawPaperMask, shadePaperEdge, paperContains } from './paper-edge.js?v=1.1.0';
+import { clamp, randomFromSeed, mousePressure, brushResponse, angleToward, resampleSegment, mapCanvasPoint, smoothNoise1D, inkOpacity } from './ink-math.js?v=1.2.0';
+import { createPaperEdge, drawPaperMask, shadePaperEdge, paperContains } from './paper-edge.js?v=1.2.0';
+import { createBrushMaterial, brushMaterialMetrics, loadBrushMaterial, remainingBrushWater, advanceBrushMaterial, depositBrushMaterial, resizeBrushMaterial } from './brush-material.js?v=1.2.0';
 
 const W = 1600;
 const H = 1000;
@@ -24,7 +25,8 @@ export class InkPainter {
     this.base = layer(); this.ink = layer(); this.live = layer(); this.wet = layer();
     this.paperKind = 'hanji'; this.kind = 'round'; this.size = 32;
     this.paperTexture = null; this.textureRevision = 0;
-    this.load = 0; this.concentration = .8; this.wetness = .65;
+    this.material = createBrushMaterial({ kind: this.kind, size: this.size });
+    this._syncMaterial();
     this.lastMoistureAt = performance.now();
     this.dryTimer = 0; this.motionSpeed = 0; this.canvasRotation = 0;
     this.cursorInside = false; this.lastCursorEvent = null; this.exhaustedNotified = false;
@@ -54,8 +56,13 @@ export class InkPainter {
       if (command.type === 'clear') strokeCount = 0;
       else if (command.type === 'stroke') strokeCount++;
     }
-    return { load: this._effectiveLoad(), pigmentLoad: this.load, wetness: this.wetness,
+    const material = brushMaterialMetrics(this.material);
+    return { load: this._effectiveLoad(), pigmentLoad: material.pigmentLoad, wetness: this.wetness,
       concentration: this.concentration, isDry: this._isDry(), strokeCount,
+      fill: material.fill, saturation: material.fill, tipWetness: material.tipWetness,
+      bellySaturation: material.bellySaturation, tipSaturation: material.tipSaturation,
+      reservoirWater: material.water, reservoirPigment: material.pigment,
+      capacity: material.capacity, liquidVolume: material.liquidVolume,
       canUndo: this.history.length > 0, canRedo: this.future.length > 0, isPainting: this.painting };
   }
 
@@ -67,15 +74,26 @@ export class InkPainter {
     this._finish();
     this.kind = ['round', 'fine', 'flat'].includes(kind) ? kind : 'round';
     this.size = clamp(Number(size), 8, 70);
+    this.material = resizeBrushMaterial(this.material, this.kind, this.size);
+    this._syncMaterial(); this._emit();
   }
   setCanvasRotation(degrees = 0) {
     this._finish(); this.canvasRotation = clamp(Number(degrees), -45, 45);
   }
-  loadInk({ concentration = .8, wetness = .65 } = {}) {
-    this._finish(); this.concentration = clamp(concentration); this.wetness = clamp(wetness);
+  getLoadCapacity(concentration = this.concentration) {
+    this._evaporate();
+    return remainingBrushWater(this.material, concentration);
+  }
+  loadInk(ink = {}) {
+    this._finish(); this._evaporate();
+    const result = loadBrushMaterial(this.material, ink);
+    this.material = result.material;
+    this._syncMaterial();
     this.lastMoistureAt = performance.now();
-    this.load = this.concentration > .002 ? 1 : 0;
     this.exhaustedNotified = false; this._emit(); this._armDrying();
+    return { acceptedWater: result.acceptedWater, acceptedPigment: result.acceptedPigment,
+      rejectedWater: result.rejectedWater, rejectedPigment: result.rejectedPigment,
+      ...this.getState() };
   }
   setPaper(kind) {
     this._finish(); this._settle();
@@ -149,13 +167,25 @@ export class InkPainter {
     document.removeEventListener('visibilitychange', this._visibility);
   }
 
-  _effectiveLoad() { return this.load * inkFlow(this.wetness); }
-  _isDry() { return this.load <= .003 || this.wetness <= .025; }
+  _syncMaterial() {
+    const m = brushMaterialMetrics(this.material);
+    this.load = m.load; this.wetness = m.wetness; this.tipWetness = m.tipWetness;
+    this.concentration = m.tipConcentration; this.pigmentLoad = m.pigmentLoad;
+    return m;
+  }
+  _effectiveLoad() { return brushMaterialMetrics(this.material).load; }
+  _isDry() { return brushMaterialMetrics(this.material).isDry; }
+  _takeInk(distance, width, pressure, seconds = 0, speed = 0) {
+    const result = depositBrushMaterial(this.material, { distance, width, pressure, seconds, speed,
+      absorption: this.paperKind === 'smooth' ? .77 : 1 });
+    this.material = result.material; this._syncMaterial(); return result;
+  }
   _emit() { this.lastStateLoad = this._effectiveLoad(); this.options.onState?.(this.getState()); }
   _schedule() { if (!this.frame && !this.destroyed) this.frame = requestAnimationFrame(this._tick); }
   _evaporate(now = performance.now()) {
     const seconds = clamp((now - this.lastMoistureAt) / 1000, 0, 3600);
-    if (this.load > 0) this.wetness = evaporateBrush(this.wetness, seconds);
+    this.material = advanceBrushMaterial(this.material, seconds, { capillary: !this.painting });
+    this._syncMaterial();
     this.lastMoistureAt = now;
   }
   _armDrying() {
@@ -176,11 +206,14 @@ export class InkPainter {
   }
   _cursor(event) {
     if (!this.options.onCursor) return;
-    this.lastCursorEvent = { clientX: event.clientX, clientY: event.clientY, pointerType: event.pointerType };
+    this.lastCursorEvent = { clientX: event.clientX, clientY: event.clientY, pointerType: event.pointerType,
+      tiltX: event.tiltX || 0, tiltY: event.tiltY || 0 };
     const local = this._localPoint(event);
     const point = this.active?.points.at(-1);
     const response = brushResponse({ size: this.size, kind: this.kind, pressure: point?.pressure ?? .55,
-      speed: point?.speed ?? 0, load: this.load, wetness: this.wetness, concentration: this.concentration });
+      speed: point?.speed ?? 0, load: this.load, wetness: this.wetness, tipWetness: this.tipWetness,
+      concentration: this.concentration });
+    const material = brushMaterialMetrics(this.material);
     const width = point?.width ?? response.width;
     this.cursorInside = this.enabled && event.pointerType !== 'touch' && local.inside;
     this.options.onCursor({
@@ -190,8 +223,11 @@ export class InkPainter {
       angle: (point?.angle ?? -.55) + this.canvasRotation * Math.PI / 180,
       loaded: !this._isDry(), isPainting: this.painting,
       pressure: response.pressure, wetness: this.wetness, load: this._effectiveLoad(),
-      pigmentLoad: this.load, concentration: this.concentration, speed: point?.speed ?? 0,
-      dryness: response.dryness, flow: inkFlow(this.wetness), opacity: response.opacity
+      pigmentLoad: material.pigmentLoad, concentration: this.concentration, speed: point?.speed ?? 0,
+      fill: material.fill, saturation: material.fill, tipWetness: material.tipWetness,
+      bellySaturation: material.bellySaturation, soakProgress: material.fill,
+      tiltX: event.tiltX || 0, tiltY: event.tiltY || 0,
+      dryness: response.dryness, flow: material.flow, opacity: response.opacity
     });
   }
   _point(event) {
@@ -217,12 +253,14 @@ export class InkPainter {
     const seed = (Date.now() + Math.floor(this.lastRaw.x * 17 + this.lastRaw.y * 31)) >>> 0;
     this.active = { type: 'stroke', points: [], seed, kind: this.kind, size: this.size,
       concentration: this.concentration, wetness: this.wetness, paper: this.paperKind,
+      inkOpacity: inkOpacity(this.concentration),
       fibers: this._fibers(seed, this.kind), start: performance.now(), bleed: [] };
     const pressure = this.lastRaw.pressure ?? .64;
     const response = brushResponse({ ...this, pressure, speed: 0 });
     const p = { ...this.lastRaw, ...response, angle: this.lastRaw.tilt ?? -.55, seed: 0, time: 0, speed: 0, distance: 0 };
     this.active.points.push(p);
     this._deposit(this.live.getContext('2d'), p, this.active, .65);
+    this._takeInk(response.width * .22, response.width, pressure);
     this._addBleed(this.active, p);
     this._cursor(event);
     this._emit(); this._schedule();
@@ -257,17 +295,20 @@ export class InkPainter {
     for (const sample of samples) {
       const stepDistance = Math.hypot(sample.x - previous.x, sample.y - previous.y);
       const compliance = 1 - Math.exp(-stepDistance / 13);
+      this.material = advanceBrushMaterial(this.material, dt / 1000 / samples.length,
+        { contact: true, pressure, evaporate: false });
+      this._syncMaterial();
       const response = brushResponse({ size: this.size, kind: this.kind, pressure: previous.pressure + (pressure - previous.pressure) * compliance,
-        speed, load: this.load, wetness: this.wetness, concentration: this.concentration });
+        speed, load: this.load, wetness: this.wetness, tipWetness: this.tipWetness, concentration: this.concentration });
       response.width = previous.width + (response.width - previous.width) * compliance;
+      const deposited = this._takeInk(stepDistance, response.width, response.pressure, 0, speed);
+      response.opacity *= Math.sqrt(deposited.served);
       const p = { x: sample.x, y: sample.y, ...response, angle: angleToward(previous.angle, targetAngle, .26),
         seed: this.active.points.length, time: performance.now() - this.active.start, speed,
         distance: (previous.distance || 0) + stepDistance };
       this._segment(ctx, previous, p, this.active);
       this.active.points.push(p);
       if (p.seed % 3 === 0) this._addBleed(this.active, p);
-      this.load = consumeInk(this.load, stepDistance, p.width, this.wetness, p.pressure);
-      this.wetness = clamp(this.wetness - stepDistance * p.width / 540000);
       previous = p;
     }
     this.lastRaw = raw; this.lastMovement = performance.now(); this.poolCount = 0;
@@ -294,7 +335,7 @@ export class InkPainter {
         width: start.width * (1 - t * .92), pressure: Math.max(.025, start.pressure * (1 - t)),
         opacity: start.opacity * (1 - t * .68), seed: command.points.length };
       this._segment(this.live.getContext('2d'), previous, p, command); command.points.push(p);
-      this.load = consumeInk(this.load, length / 4, p.width, this.wetness, p.pressure); previous = p;
+      this._takeInk(length / 4, p.width, p.pressure); previous = p;
     }
   }
   _finish() {
@@ -303,7 +344,7 @@ export class InkPainter {
     this.painting = false;
     try { if (this.canvas.hasPointerCapture(this.pointer)) this.canvas.releasePointerCapture(this.pointer); } catch {}
     this.pointer = null;
-    this.ink.getContext('2d').drawImage(this.live, 0, 0);
+    this._compositeStroke(this.ink.getContext('2d'), this.live, c);
     this.live.getContext('2d').clearRect(0, 0, W, H);
     this._push(c); this.drying = { command: c, time: performance.now() }; this.active = null;
     this.options.onActivity?.({ speed: 0, pressure: 0, wetness: this.wetness });
@@ -325,12 +366,17 @@ export class InkPainter {
     this.lastFrame = now;
     if (this.painting && this.active && !this._isDry() && now - this.lastMovement > 130 && now - this.lastPool > 140 && this.poolCount < 9) {
       const last = this.active.points[this.active.points.length - 1];
-      const pigment = brushResponse({ concentration: this.concentration, load: this.load, wetness: this.wetness }).opacity;
+      this._evaporate(now);
+      this.material = advanceBrushMaterial(this.material, (now - this.lastPool) / 1000,
+        { contact: true, pressure: last.pressure, evaporate: false });
+      this._syncMaterial();
+      const pigment = brushResponse({ concentration: this.concentration, load: this.load,
+        wetness: this.wetness, tipWetness: this.tipWetness }).opacity;
       const p = { ...last, width: last.width * 1.012, opacity: pigment * .13,
         seed: this.active.points.length, pool: true, time: now - this.active.start };
       this.active.points.push(p); this._deposit(this.live.getContext('2d'), p, this.active, 1);
       this._addBleed(this.active, p);
-      this.load = clamp(this.load - .0017 * this.wetness);
+      this._takeInk(.8, p.width, p.pressure);
       this.poolCount++; this.lastPool = now;
     }
     const wetCtx = this.wet.getContext('2d');
@@ -387,9 +433,10 @@ export class InkPainter {
   }
   _segment(ctx, a, b, command) {
     if (b.opacity < .001) return;
+    const coverage = clamp(b.opacity / Math.max(.0001, command.inkOpacity ?? inkOpacity(command.concentration)));
     // A freshly loaded brush lays down a single cohesive belly of ink. Individual
     // bristle bundles become prominent only as the reservoir is depleted.
-    const wetCore = b.opacity * (.97 + b.wetness * .03) * (1 - b.dryness) ** 1.35;
+    const wetCore = coverage * (.97 + b.wetness * .03) * (1 - b.dryness) ** 1.35;
     const ar = a.width * (.435 + .005 * smoothNoise1D((a.distance || 0) / 83, command.seed));
     const br = b.width * (.435 + .005 * smoothNoise1D((b.distance || 0) / 83, command.seed));
     const anx = -Math.sin(a.angle), any = Math.cos(a.angle), bnx = -Math.sin(b.angle), bny = Math.cos(b.angle);
@@ -409,7 +456,7 @@ export class InkPainter {
       if (f.stray && smoothNoise1D((b.distance || 0) / (f.period * .6), f.noiseSeed) < -.1) continue;
       const pa = this._hairPosition(a, f, command), pb = this._hairPosition(b, f, command);
       const edge = Math.max(.12, 1 - Math.abs(f.u) ** 3 * .55);
-      ctx.strokeStyle = `rgba(${INK},${b.opacity * f.strength * edge * (.54 + b.wetness * .2)})`;
+      ctx.strokeStyle = `rgba(${INK},${coverage * f.strength * edge * (.54 + b.wetness * .2)})`;
       ctx.lineWidth = Math.max(.35, f.hair * (.65 + b.width / 42) * (1 - b.dryness * .55));
       ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
     }
@@ -426,7 +473,8 @@ export class InkPainter {
   _deposit(ctx, p, command, multiplier = 1) {
     const rng = randomFromSeed(command.seed + p.seed * 193);
     const radius = p.width * .47;
-    ctx.fillStyle = `rgba(${INK},${p.opacity * .8 * multiplier})`;
+    const coverage = clamp(p.opacity / Math.max(.0001, command.inkOpacity ?? inkOpacity(command.concentration)));
+    ctx.fillStyle = `rgba(${INK},${coverage * .8 * multiplier})`;
     ctx.beginPath();
     for (let i = 0; i < 23; i++) {
       const t = i / 22 * TAU;
@@ -440,7 +488,7 @@ export class InkPainter {
     for (const f of command.fibers) {
       if (f.threshold < p.dryness * .85) continue;
       const pos = this._hairPosition(p, f, command);
-      ctx.fillStyle = `rgba(${INK},${p.opacity * f.strength * .45 * multiplier})`;
+      ctx.fillStyle = `rgba(${INK},${coverage * f.strength * .45 * multiplier})`;
       ctx.fillRect(pos.x, pos.y, .65 + f.hair, 1.3);
     }
   }
@@ -481,13 +529,19 @@ export class InkPainter {
       else this._segment(temp, command.points[i - 1], p, command);
     });
     this._drawBleed(ctx, command, 1);
-    ctx.drawImage(this.live, 0, 0);
+    this._compositeStroke(ctx, this.live, command);
     temp.clearRect(0, 0, W, H);
   }
   _rebuild() {
     const ctx = this.ink.getContext('2d'); ctx.clearRect(0, 0, W, H); ctx.drawImage(this.base, 0, 0);
     for (const c of this.history) this._drawCommand(ctx, c);
     this._render();
+  }
+  _compositeStroke(ctx, surface, command) {
+    ctx.save();
+    ctx.globalAlpha = command.inkOpacity ?? inkOpacity(command.concentration);
+    ctx.drawImage(surface, 0, 0);
+    ctx.restore();
   }
   _drawSeal(ctx, command) {
     const stamp = document.createElement('canvas'); stamp.width = 108; stamp.height = 108;
@@ -544,7 +598,8 @@ export class InkPainter {
     this.ctx.globalCompositeOperation = 'source-over';
     this.ctx.clearRect(0, 0, W, H);
     this.ctx.drawImage(this.paper, 0, 0); this.ctx.drawImage(this.wet, 0, 0);
-    this.ctx.drawImage(this.ink, 0, 0); this.ctx.drawImage(this.live, 0, 0);
+    this.ctx.drawImage(this.ink, 0, 0);
+    if (this.active) this._compositeStroke(this.ctx, this.live, this.active);
     // The exported canvas is this same composite. Erasing an old stroke, changing
     // paper or placing a seal cannot leave ink beyond the deckled sheet.
     this.ctx.globalCompositeOperation = 'destination-in';

@@ -1,8 +1,9 @@
-import { InkPainter } from './ink-painter.js?v=1.1.0';
-import { Inkstone } from './inkstone.js?v=1.1.0';
-import { TactileAudio } from './tactile-audio.js?v=1.1.0';
-import { BrushCursor } from './brush-cursor.js?v=1.1.0';
-import { WATER_DROP } from './ink-state.js?v=1.1.0';
+import { InkPainter } from './ink-painter.js?v=1.2.0';
+import { Inkstone } from './inkstone.js?v=1.2.0';
+import { TactileAudio } from './tactile-audio.js?v=1.2.0';
+import { BrushCursor } from './brush-cursor.js?v=1.2.0';
+import { WATER_DROP } from './ink-state.js?v=1.2.0';
+import { BrushRitual } from './brush-ritual.js?v=1.2.0';
 
 const $ = selector => document.querySelector(selector);
 const audio = new TactileAudio();
@@ -11,6 +12,7 @@ let toastTimer, lastToast = '', lastToastAt = 0;
 let brush = 'round', size = 45, sound = false, focused = false, hasPainted = false;
 let painterState = { load: 0, strokeCount: 0, canUndo: false, canRedo: false };
 let stoneState = { water: 0, pigment: 0, concentration: 0, ready: false, mode: 'grind' };
+let brushRitual = null, brushStain = 0, brushWettedHeight = 0, brushDisplayScale = 1;
 const tone = n => n < .08 ? '맑은 물' : n < .28 ? '담묵' : n < .58 ? '중묵' : n < .82 ? '농묵' : '짙은 농묵';
 
 function toast(message) {
@@ -31,11 +33,11 @@ function updateHint() {
   }
   if (stoneState.ready) {
     stage = 'dip';
-    message = stoneState.concentration < .35 ? '먹을 더 갈면 짙어집니다. 붓으로 묻혀 볼 수도 있어요.' : '붓을 눌러 준비한 먹을 묻혀 보세요.';
+    message = stoneState.concentration < .35 ? '먹을 더 갈면 짙어집니다. 붓을 눌러 적셔 보세요.' : '붓을 길게 눌러 속까지 먹을 머금게 하세요.';
   }
   if (painterState.load > .01) {
     stage = 'paint';
-    message = painterState.strokeCount ? '붓이 마르면 다시 먹을 묻혀 주세요.' : '한지 위를 누른 채 붓을 움직여 보세요.';
+    message = painterState.strokeCount ? '붓이 마르면 다시 먹을 묻혀 주세요.' : (painterState.saturation < .38 ? '끝이 적셔졌습니다. 더 담그면 오래 쓸 수 있어요.' : '한지 위를 누른 채 붓을 움직여 보세요.');
   }
   if (painterState.strokeCount && painterState.load <= .01 && stoneState.ready) {
     stage = 'reload';
@@ -51,11 +53,21 @@ function updatePainter(state) {
   const instruction = $('#instruction-slip');
   if (instruction) instruction.hidden = hasPainted;
   $('#load-meter').style.width = `${Math.min(100, Math.max(0, state.load * 100))}%`;
-  $('#load-text').textContent = state.load < .01 ? '비어 있음' : state.load < .2 ? '마른 붓' : state.load < .55 ? '먹이 줄어드는 중' : '촉촉한 붓';
+  $('#load-text').textContent = state.load < .01 ? '비어 있음' : state.tipWetness < .12 ? '마른 붓' : state.tipWetness < .48 ? '붓끝이 마르는 중' : state.saturation < .38 ? '붓끝이 젖은 상태' : '속까지 적신 붓';
   $('#undo-button').disabled = !state.canUndo;
   $('#redo-button').disabled = !state.canRedo;
   $('#stroke-count').textContent = state.strokeCount ? `${state.strokeCount}획` : '그린 획 없음';
   document.documentElement.style.setProperty('--brush-load', state.load.toFixed(3));
+  const paper = $('#paper');
+  paper.dataset.brushFill = (state.saturation || 0).toFixed(5);
+  paper.dataset.brushWater = (state.reservoirWater || 0).toFixed(7);
+  paper.dataset.brushPigment = (state.reservoirPigment || 0).toFixed(7);
+  paper.dataset.tipWetness = (state.tipWetness || 0).toFixed(5);
+  paper.dataset.brushConcentration = (state.concentration || 0).toFixed(5);
+  brushStain = Math.max(brushStain, Math.min(1, (state.concentration || 0) * 1.7) * Math.min(1, (state.saturation || 0) * 3));
+  brushWettedHeight = Math.max(brushWettedHeight, state.bellySaturation || 0);
+  document.documentElement.style.setProperty('--brush-stain', brushStain.toFixed(3));
+  document.documentElement.style.setProperty('--brush-ink-front', `${(87 - Math.sqrt(brushWettedHeight) * 15).toFixed(2)}%`);
   cursor.setLoad(state.load);
   updateHint();
 }
@@ -64,7 +76,7 @@ const painter = new InkPainter($('#paper'), {
   onState: updatePainter,
   onNeedInk: () => toast(stoneState.ready ? '붓을 눌러 먹을 다시 묻혀 주세요.' : '연적으로 물을 놓고, 벼루에서 먹을 갈아 주세요.'),
   onActivity: activity => audio.brush(activity),
-  onCursor: state => cursor.update(state),
+  onCursor: state => { if (!brushRitual?.active) cursor.update({ ...state, visualScale: brushDisplayScale }); },
 });
 
 const stone = new Inkstone($('#inkstone'), {
@@ -85,12 +97,8 @@ const stone = new Inkstone($('#inkstone'), {
   },
   onLoadInk(ink) {
     painter.loadInk(ink);
-    audio.dip();
-    const button = $('#dip-button');
-    button.classList.remove('dip-animation');
-    void button.offsetWidth;
-    button.classList.add('dip-animation');
   },
+  onBrushContact: event => brushRitual?.handleContact(event),
   onGrinding(movement) {
     audio.grind(movement);
     $('#grind-mode').classList.toggle('held', movement.active);
@@ -99,6 +107,29 @@ const stone = new Inkstone($('#inkstone'), {
 });
 painter.setBrush(brush, size);
 if (painter.setCanvasRotation) painter.setCanvasRotation(-.6);
+brushRitual = new BrushRitual({
+  stone, painter, cursor, button: $('#dip-button'),
+  onContact: () => audio.dip(),
+  onComplete: () => updatePainter(painter.getState()),
+});
+// The same material image retains the bristles' ink stain while resting.
+const dockBrush = $('#dip-button .brush-object');
+const dockInk = dockBrush.cloneNode(false);
+dockInk.classList.add('brush-inked');
+dockInk.setAttribute('aria-hidden', 'true');
+$('#dip-button').append(dockInk);
+function alignDockInk() {
+  brushDisplayScale = Math.max(.6, Math.min(1.2, dockBrush.clientHeight / 288));
+  dockInk.style.width = `${dockBrush.clientWidth}px`;
+  dockInk.style.height = `${dockBrush.clientHeight}px`;
+  dockInk.style.marginLeft = `${-dockBrush.clientWidth / 2}px`;
+}
+alignDockInk();
+window.addEventListener('resize', alignDockInk, { passive: true });
+document.addEventListener('pointerdown', event => {
+  if (!brushRitual.active) return;
+  if (event.target === $('#paper') || event.target.closest('#grind-mode, #reset-stone, #help-button, #seal-button')) brushRitual.cancel();
+}, { capture: true });
 
 function loadImage(url) {
   return new Promise((resolve, reject) => {
@@ -118,6 +149,7 @@ const materials = [
   document.fonts.ready,
 ];
 Promise.allSettled(materials).then(() => {
+  alignDockInk();
   document.body.classList.remove('preparing');
   document.body.setAttribute('aria-busy', 'false');
 });
@@ -193,7 +225,6 @@ $('#grind-mode').addEventListener('click', () => {
   stone.setMode('grind');
   if (stoneState.water) $('#ritual-hint').textContent = '벼루의 젖은 부분을 누른 채 천천히 먹을 갈아 보세요.';
 });
-$('#dip-button').addEventListener('click', () => { stone.setMode('brush'); stone.dip(); });
 $('#reset-stone').addEventListener('click', () => { stone.reset(); toast('벼루를 비웠습니다.'); });
 
 document.querySelectorAll('[data-brush]').forEach(button => button.addEventListener('click', () => {
@@ -307,5 +338,5 @@ document.querySelectorAll('dialog').forEach(dialog => dialog.addEventListener('c
   const rect = dialog.getBoundingClientRect();
   if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
 }));
-window.addEventListener('pagehide', () => { stopPour(); audio.destroy(); cursor.hide(); });
+window.addEventListener('pagehide', () => { stopPour(); brushRitual.cancel(); audio.destroy(); cursor.hide(); });
 updatePainter(painter.getState());
