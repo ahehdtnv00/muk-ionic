@@ -3,7 +3,7 @@ import { Inkstone } from './inkstone.js?v=1.2.0';
 import { TactileAudio } from './tactile-audio.js?v=1.2.0';
 import { BrushCursor } from './brush-cursor.js?v=1.2.0';
 import { WATER_DROP } from './ink-state.js?v=1.2.0';
-import { BrushRitual } from './brush-ritual.js?v=1.2.0';
+import { BrushRitual } from './brush-ritual.js?v=1.2.1';
 
 const $ = selector => document.querySelector(selector);
 const audio = new TactileAudio();

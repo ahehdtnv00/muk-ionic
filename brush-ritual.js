@@ -128,11 +128,23 @@ export class BrushRitual {
     s.from = { ...s.lastPosition };
     this.stone.setBrushContact({ active: false, point: s.point });
   }
+  absorb(session) {
+    const duration = session.pulse;
+    session.pulse = 0;
+    if (duration <= 0) return;
+    const capacity = this.painter.getLoadCapacity(this.stone.getState().concentration);
+    if (capacity > .0000001) {
+      const ink = this.stone.dip({ duration, maxWater: capacity, point: session.point });
+      session.movedWater += ink?.transferredWater || 0;
+    }
+  }
   tick(now) {
     this.frame = 0;
     const s = this.session;
     if (!s) return;
-    const dt = clamp((now - s.last) / 1000, 0, .06);
+    // Material uptake follows elapsed contact time, not a capped animation
+    // step. A slower display must not silently discard most of a held soak.
+    const contactSeconds = clamp((now - s.last) / 1000, 0, 5);
     s.last = now;
     const target = this.screenPoint(s.point);
     let x = target.x, y = target.y, immersion = 0, lift = 0, angle = s.dock.angle;
@@ -146,6 +158,7 @@ export class BrushRitual {
       if (t === 1) {
         s.phase = 'soak';
         s.contactStarted = now;
+        s.minimumUntil = Math.max(s.minimumUntil, now + (s.direct ? 280 : 380));
         s.started = now;
       }
     } else if (s.phase === 'soak') {
@@ -155,20 +168,15 @@ export class BrushRitual {
       x += turn * 2.1 * s.dock.scale;
       y += immersion * 3.5 * s.dock.scale;
       angle = 18 + turn * 2.2;
-      s.pulse += dt;
+      s.pulse += contactSeconds;
       if (!s.contactSound) { s.contactSound = true; this.onContact?.(); }
       this.stone.setBrushContact({ active: true, point: s.point, pressure: .16 + immersion * .18, immersion });
-      if (s.pulse >= .075) {
-        const duration = s.pulse;
-        s.pulse = 0;
-        const capacity = this.painter.getLoadCapacity(this.stone.getState().concentration);
-        if (capacity > .0000001) {
-          const ink = this.stone.dip({ duration, maxWater: capacity, point: s.point });
-          s.movedWater += ink?.transferredWater || 0;
-        }
-      }
+      if (s.pulse >= .075) this.absorb(s);
       const full = this.painter.getLoadCapacity(this.stone.getState().concentration) <= .0000001;
-      if ((full || !s.held || !this.stone.getState().ready) && now >= s.minimumUntil) this.startLift(now);
+      if ((full || !s.held || !this.stone.getState().ready) && now >= s.minimumUntil) {
+        this.absorb(s);
+        this.startLift(now);
+      }
     } else {
       const t = clamp((now - s.started) / 360);
       const u = ease(t);
