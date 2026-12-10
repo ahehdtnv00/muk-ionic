@@ -1,0 +1,7 @@
+.grind-tool{touch-action:none;cursor:grab}
+.grind-tool:active{cursor:grabbing}
+.grind-tool.inkstick-picked-up .inkstick-object{opacity:0!important;transition:none}
+.inkstick-in-hand{position:fixed;top:0;left:0;width:384px;height:320px;max-width:none;z-index:44;pointer-events:none;contain:strict;will-change:transform}
+.inkstick-in-hand[hidden]{display:none}
+body.grinding-by-hand,body.grinding-by-hand #inkstone,body.grinding-by-hand .grind-tool{cursor:none!important}
+@media(prefers-reduced-motion:reduce){.inkstick-in-hand{will-change:auto}}

@@ -54,3 +54,7 @@ body.preparing .workbench,body.preparing .tool-tray-toggle{opacity:0;pointer-eve
 .dip-tool .brush-inked{position:absolute;left:50%;top:0;pointer-events:none;opacity:var(--brush-stain,0);filter:brightness(.13) saturate(.6);mask-image:linear-gradient(to bottom,transparent var(--brush-ink-front,87%),#000 96%);-webkit-mask-image:linear-gradient(to bottom,transparent var(--brush-ink-front,87%),#000 96%)}
 .brush-dipping .dip-tool .brush-object{visibility:hidden}
 .brush-dipping #inkstone{cursor:none}
+body:not(.keyboard-navigation) .object-tool:focus-visible,body:not(.keyboard-navigation) #inkstone:focus-visible{outline:none}
+.water-button,.grind-tool{touch-action:none;cursor:grab}
+.water-button:active,.grind-tool:active{cursor:grabbing}
+#ritual-hint,.toast.instruction-slip{word-break:keep-all;text-wrap:balance}

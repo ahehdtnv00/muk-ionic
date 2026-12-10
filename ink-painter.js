@@ -1,6 +1,6 @@
-import { clamp, randomFromSeed, mousePressure, brushResponse, angleToward, resampleSegment, mapCanvasPoint, smoothNoise1D, inkOpacity } from './ink-math.js?v=1.2.0';
-import { createPaperEdge, drawPaperMask, shadePaperEdge, paperContains } from './paper-edge.js?v=1.2.0';
-import { createBrushMaterial, brushMaterialMetrics, loadBrushMaterial, remainingBrushWater, advanceBrushMaterial, depositBrushMaterial, resizeBrushMaterial } from './brush-material.js?v=1.2.0';
+import { clamp, randomFromSeed, mousePressure, brushResponse, angleToward, resampleSegment, mapCanvasPoint, smoothNoise1D, inkOpacity } from './ink-math.js?v=1.3.0';
+import { createPaperEdge, drawPaperMask, shadePaperEdge, paperContains } from './paper-edge.js?v=1.3.0';
+import { createBrushMaterial, brushMaterialMetrics, loadBrushMaterial, remainingBrushWater, advanceBrushMaterial, depositBrushMaterial, resizeBrushMaterial } from './brush-material.js?v=1.3.0';
 
 const W = 1600;
 const H = 1000;

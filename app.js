@@ -1,9 +1,10 @@
-import { InkPainter } from './ink-painter.js?v=1.2.0';
-import { Inkstone } from './inkstone.js?v=1.2.0';
-import { TactileAudio } from './tactile-audio.js?v=1.2.0';
-import { BrushCursor } from './brush-cursor.js?v=1.2.0';
-import { WATER_DROP } from './ink-state.js?v=1.2.0';
-import { BrushRitual } from './brush-ritual.js?v=1.2.1';
+import { InkPainter } from './ink-painter.js?v=1.3.0';
+import { Inkstone } from './inkstone.js?v=1.3.0';
+import { TactileAudio } from './tactile-audio.js?v=1.3.0';
+import { BrushCursor } from './brush-cursor.js?v=1.3.0';
+import { BrushRitual } from './brush-ritual.js?v=1.3.0';
+import { WaterRitual } from './water-ritual.js?v=1.3.0';
+import { GrindRitual } from './grind-ritual.js?v=1.3.0';
 
 const $ = selector => document.querySelector(selector);
 const audio = new TactileAudio();
@@ -13,6 +14,7 @@ let brush = 'round', size = 45, sound = false, focused = false, hasPainted = fal
 let painterState = { load: 0, strokeCount: 0, canUndo: false, canRedo: false };
 let stoneState = { water: 0, pigment: 0, concentration: 0, ready: false, mode: 'grind' };
 let brushRitual = null, brushStain = 0, brushWettedHeight = 0, brushDisplayScale = 1;
+let waterRitual = null, grindRitual = null, preparationOwner = null;
 const tone = n => n < .08 ? '맑은 물' : n < .28 ? '담묵' : n < .58 ? '중묵' : n < .82 ? '농묵' : '짙은 농묵';
 
 function toast(message) {
@@ -26,10 +28,10 @@ function toast(message) {
 
 function updateHint() {
   let stage = 'water';
-  let message = '짧게 눌러 한 방울. 길게 눌러 물을 더 놓으세요.';
+  let message = '연적을 집어 벼루 위로 옮겨 보세요.';
   if (stoneState.water > 0) {
     stage = 'grind';
-    message = '벼루의 젖은 부분을 누른 채 천천히 먹을 갈아 보세요.';
+    message = '먹봉을 집어 젖은 면에 대고 문질러 보세요.';
   }
   if (stoneState.ready) {
     stage = 'dip';
@@ -42,6 +44,13 @@ function updateHint() {
   if (painterState.strokeCount && painterState.load <= .01 && stoneState.ready) {
     stage = 'reload';
     message = '붓이 말랐습니다. 붓을 눌러 다시 적셔 주세요.';
+  }
+  if (preparationOwner === 'water') {
+    stage = 'pour';
+    message = '벼루 위에서 아래로 기울이면 물이 흐릅니다. 위로 세우면 멈춥니다.';
+  } else if (preparationOwner === 'grind') {
+    stage = 'grind';
+    message = '먹봉을 젖은 면에 대고 천천히 문질러 보세요.';
   }
   document.body.dataset.stage = stage;
   if ($('#ritual-hint').textContent !== message) $('#ritual-hint').textContent = message;
@@ -76,7 +85,7 @@ const painter = new InkPainter($('#paper'), {
   onState: updatePainter,
   onNeedInk: () => toast(stoneState.ready ? '붓을 눌러 먹을 다시 묻혀 주세요.' : '연적으로 물을 놓고, 벼루에서 먹을 갈아 주세요.'),
   onActivity: activity => audio.brush(activity),
-  onCursor: state => { if (!brushRitual?.active) cursor.update({ ...state, visualScale: brushDisplayScale }); },
+  onCursor: state => { if (!brushRitual?.active && !preparationOwner) cursor.update({ ...state, visualScale: brushDisplayScale }); },
 });
 
 const stone = new Inkstone($('#inkstone'), {
@@ -98,7 +107,7 @@ const stone = new Inkstone($('#inkstone'), {
   onLoadInk(ink) {
     painter.loadInk(ink);
   },
-  onBrushContact: event => brushRitual?.handleContact(event),
+  onBrushContact: event => { if (!preparationOwner) brushRitual?.handleContact(event); },
   onGrinding(movement) {
     audio.grind(movement);
     $('#grind-mode').classList.toggle('held', movement.active);
@@ -111,6 +120,41 @@ brushRitual = new BrushRitual({
   stone, painter, cursor, button: $('#dip-button'),
   onContact: () => audio.dip(),
   onComplete: () => updatePainter(painter.getState()),
+});
+function setPreparationActive(name, active) {
+  if (active) {
+    preparationOwner = name;
+    if (name !== 'water') waterRitual?.cancel();
+    if (name !== 'grind') grindRitual?.cancel();
+    brushRitual?.cancel();
+    painter.setEnabled(false);
+    cursor.hide();
+  } else if (preparationOwner === name) {
+    preparationOwner = null;
+    if (!brushRitual?.active) painter.setEnabled(true);
+  }
+  updateHint();
+}
+function putPreparationToolsDown() {
+  waterRitual?.cancel();
+  grindRitual?.cancel();
+}
+$('#dip-button').addEventListener('keydown', event => {
+  if (event.key === 'Enter' || event.key === ' ') putPreparationToolsDown();
+}, { capture: true });
+$('#dip-button').addEventListener('click', event => {
+  if (event.detail === 0) putPreparationToolsDown();
+}, { capture: true });
+waterRitual = new WaterRitual({
+  stone, button: $('#water-button'),
+  onActiveChange: active => setPreparationActive('water', active),
+  onImpact: impact => audio.drop(impact),
+  onHint: toast,
+});
+grindRitual = new GrindRitual({
+  stone, button: $('#grind-mode'),
+  onActiveChange: active => setPreparationActive('grind', active),
+  onHint: toast,
 });
 // The same material image retains the bristles' ink stain while resting.
 const dockBrush = $('#dip-button .brush-object');
@@ -127,8 +171,13 @@ function alignDockInk() {
 alignDockInk();
 window.addEventListener('resize', alignDockInk, { passive: true });
 document.addEventListener('pointerdown', event => {
+  document.body.classList.remove('keyboard-navigation');
+  if (event.target === $('#paper') || event.target.closest('#dip-button, #reset-stone, #help-button, #seal-button, #new-paper, #focus-button')) putPreparationToolsDown();
   if (!brushRitual.active) return;
   if (event.target === $('#paper') || event.target.closest('#grind-mode, #reset-stone, #help-button, #seal-button')) brushRitual.cancel();
+}, { capture: true });
+document.addEventListener('keydown', event => {
+  if (['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) document.body.classList.add('keyboard-navigation');
 }, { capture: true });
 
 function loadImage(url) {
@@ -157,75 +206,7 @@ $('.ink-station').append($('#toast'));
 $('#toast').classList.add('instruction-slip');
 
 document.addEventListener('pointerdown', () => { if (sound) audio.unlock(); }, { passive: true });
-// An actual dose is added for every drop. A held dropper adds a succession of
-// smaller drops; release, cancellation and backgrounding always close it.
-const waterButton = $('#water-button');
-let pourTimer = 0, pourPointer = null, pouring = false, lastPourAt = -Infinity;
-function pourDrop(amount = WATER_DROP) {
-  const before = stone.getState().water;
-  const after = stone.addWater(amount);
-  if (after.water > before) {
-    audio.drop();
-    lastPourAt = performance.now();
-  }
-  return after.water < .995;
-}
-function stopPour() {
-  clearTimeout(pourTimer);
-  pourTimer = 0;
-  pouring = false;
-  const pointer = pourPointer;
-  pourPointer = null;
-  waterButton.classList.remove('pouring');
-  if (pointer !== null && waterButton.hasPointerCapture?.(pointer)) waterButton.releasePointerCapture(pointer);
-}
-function beginPour() {
-  if (pouring) return;
-  pouring = true;
-  waterButton.classList.add('pouring');
-  if (!pourDrop()) { stopPour(); return; }
-  const trickle = () => {
-    if (!pouring) return;
-    if (!pourDrop(WATER_DROP * .5)) { stopPour(); return; }
-    pourTimer = setTimeout(trickle, 145);
-  };
-  pourTimer = setTimeout(trickle, 330);
-}
-waterButton.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || pouring) return;
-  event.preventDefault();
-  waterButton.focus({ preventScroll: true });
-  pourPointer = event.pointerId;
-  waterButton.setPointerCapture?.(event.pointerId);
-  beginPour();
-});
-for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-  waterButton.addEventListener(type, event => {
-    if (event.pointerId === pourPointer) stopPour();
-  });
-}
-waterButton.addEventListener('keydown', event => {
-  if (event.key !== ' ' && event.key !== 'Enter') return;
-  event.preventDefault();
-  if (!event.repeat) beginPour();
-});
-waterButton.addEventListener('keyup', event => {
-  if (event.key !== ' ' && event.key !== 'Enter') return;
-  event.preventDefault();
-  stopPour();
-});
-// Assistive technology may activate a button without pointer or key events.
-waterButton.addEventListener('click', event => {
-  if (event.detail === 0 && !pouring && performance.now() - lastPourAt > 400) pourDrop();
-});
-waterButton.addEventListener('blur', stopPour);
-window.addEventListener('blur', stopPour);
-document.addEventListener('visibilitychange', () => { if (document.hidden) stopPour(); });
-$('#grind-mode').addEventListener('click', () => {
-  stone.setMode('grind');
-  if (stoneState.water) $('#ritual-hint').textContent = '벼루의 젖은 부분을 누른 채 천천히 먹을 갈아 보세요.';
-});
-$('#reset-stone').addEventListener('click', () => { stone.reset(); toast('벼루를 비웠습니다.'); });
+$('#reset-stone').addEventListener('click', () => { putPreparationToolsDown(); stone.reset(); toast('벼루를 비웠습니다.'); });
 
 document.querySelectorAll('[data-brush]').forEach(button => button.addEventListener('click', () => {
   brush = button.dataset.brush;
@@ -248,7 +229,7 @@ $('#paper-select').addEventListener('change', event => {
 });
 $('#undo-button').addEventListener('click', () => painter.undo());
 $('#redo-button').addEventListener('click', () => painter.redo());
-$('#new-paper').addEventListener('click', () => { painter.clear(); toast('새 종이를 펼쳤습니다. 되돌리기로 이전 그림을 복원할 수 있습니다.'); });
+$('#new-paper').addEventListener('click', () => { putPreparationToolsDown(); painter.clear(); toast('새 종이를 펼쳤습니다. 되돌리기로 이전 그림을 복원할 수 있습니다.'); });
 
 $('#sound-button').addEventListener('click', async () => {
   sound = !sound;
@@ -261,6 +242,7 @@ $('#sound-button').addEventListener('click', async () => {
   toast(sound ? '먹과 종이의 소리를 켰습니다.' : '소리를 껐습니다.');
 });
 function setFocus(value) {
+  if (value) putPreparationToolsDown();
   focused = value;
   document.body.classList.toggle('focus-mode', value);
   $('#exit-focus').hidden = !value;
@@ -269,6 +251,7 @@ function setFocus(value) {
 function setTray(open) {
   const tray = $('#tool-tray'), toggle = $('#tool-tray-toggle');
   if (!tray || !toggle) return;
+  if (open) putPreparationToolsDown();
   tray.hidden = !open;
   toggle.setAttribute('aria-expanded', String(open));
   toggle.setAttribute('aria-label', open ? '작업 도구 메뉴 닫기' : '작업 도구 메뉴 열기');
@@ -281,8 +264,8 @@ document.addEventListener('pointerdown', event => {
 });
 $('#focus-button').addEventListener('click', () => setFocus(!focused));
 $('#exit-focus').addEventListener('click', () => setFocus(false));
-$('#help-button').addEventListener('click', () => $('#help-dialog').showModal());
-$('#seal-button').addEventListener('click', () => { $('#seal-dialog').showModal(); $('#seal-text').focus(); });
+$('#help-button').addEventListener('click', () => { putPreparationToolsDown(); $('#help-dialog').showModal(); });
+$('#seal-button').addEventListener('click', () => { putPreparationToolsDown(); $('#seal-dialog').showModal(); $('#seal-text').focus(); });
 $('#seal-close').addEventListener('click', () => $('#seal-dialog').close());
 $('#seal-text').addEventListener('input', event => { $('#seal-preview').textContent = event.target.value.trim() || '印'; });
 $('#seal-form').addEventListener('submit', event => {
@@ -338,5 +321,5 @@ document.querySelectorAll('dialog').forEach(dialog => dialog.addEventListener('c
   const rect = dialog.getBoundingClientRect();
   if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
 }));
-window.addEventListener('pagehide', () => { stopPour(); brushRitual.cancel(); audio.destroy(); cursor.hide(); });
+window.addEventListener('pagehide', () => { putPreparationToolsDown(); brushRitual.cancel(); audio.destroy(); cursor.hide(); });
 updatePainter(painter.getState());

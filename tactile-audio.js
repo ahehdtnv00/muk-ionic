@@ -1,7 +1,7 @@
 /**
  * Quiet, gesture-unlocked sounds for ink, stone and paper.
  * Call unlock() from a pointer/key gesture. Starts muted; setMuted(false) enables
- * sound. grind() and brush() reuse two filtered noise voices, while drop()/dip()
+ * sound. grind() and brush() reuse filtered noise voices, while drop()/dip()
  * make short one-shots. No recordings, music, network, or microphone access.
  */
 export class TactileAudio {
@@ -16,6 +16,10 @@ export class TactileAudio {
     this._voices = [];
     this._shots = new Set();
     this._timers = new Map();
+    this._lastDropAt = -Infinity;
+    this._dropIndex = 0;
+    this._grindDistance = 0;
+    this._lastGrindAt = null;
     this._document = typeof document === 'object' ? document : null;
     this._window = typeof window === 'object' ? window : null;
     this._onVisibility = () => {
@@ -61,21 +65,42 @@ export class TactileAudio {
     }
   }
 
-  grind({ speed = 0, active = false } = {}) {
-    if (!active) {
+  grind({ speed = 0, pressure = 0.5, resistance = 0.45, wetness = 0.55, active = false } = {}) {
+    // Inkstone reports surface travel in pixels/second, including tiny values
+    // near a stop. Do not reinterpret a slow value as normalized full speed.
+    const motion = this._unit(Number.isFinite(speed) ? speed / 850 : 0);
+    const force = this._unit(pressure, 0.5);
+    // Holding the stick against the stone is silent. Friction only exists
+    // while it travels, including when contact remains active between strokes.
+    if (!active || motion < 0.003 || force < 0.005) {
       this._releaseGrind();
       return;
     }
     if (!this._ready()) return;
-    const motion = this._speed(speed);
+    const water = this._unit(wetness, 0.55);
+    const drag = this._unit(resistance, 0.45);
+    const dry = 1 - water;
     this._grinding = true;
     this._wake();
     const now = this.context.currentTime;
-    // A subdued, uneven stone friction instead of an unfiltered noise hiss.
-    const grain = 0.94 + Math.sin(now * 19.7) * 0.04 + Math.sin(now * 7.3) * 0.02;
-    this._smooth(this.grindVoice.filter.frequency, 440 + motion * 530, 0.045);
-    this._smooth(this.grindVoice.gain.gain, (0.07 + motion * 0.36) * grain, 0.035);
-    this._later('grind', 180, () => this._releaseGrind());
+    const elapsed = this._lastGrindAt === null ? 1 / 60 : Math.max(0, Math.min(0.05, now - this._lastGrindAt));
+    this._lastGrindAt = now;
+    this._grindDistance += motion * elapsed * 23;
+    // Irregular contact follows distance travelled, rather than an ambient
+    // ticking loop. The low body conveys pressure; the finer grain conveys
+    // dry resistance. Both stay below a soft low-pass to avoid a sharp hiss.
+    const grain = 0.87 + Math.sin(this._grindDistance * 17.3) * 0.08 + Math.sin(this._grindDistance * 7.7 + 0.8) * 0.05;
+    const work = Math.pow(motion, 0.66) * (0.24 + force * 0.76);
+    this._smooth(this.grindVoice.filter.frequency, 270 + motion * 470 + dry * 170 + drag * 130, 0.025);
+    this._smooth(this.grindVoice.filter.Q, 0.52 + drag * 0.34, 0.025);
+    this._smooth(this.grindVoice.soften.frequency, 1000 + dry * 500 + motion * 180, 0.025);
+    this._smooth(this.grindVoice.source.playbackRate, 0.48 + motion * 0.8 + dry * 0.15, 0.025);
+    this._smooth(this.grindVoice.gain.gain, work * (0.18 + drag * 0.20 + dry * 0.14) * grain, 0.012);
+    this._smooth(this.grindBodyVoice.filter.frequency, 135 + motion * 150 + drag * 80, 0.025);
+    this._smooth(this.grindBodyVoice.source.playbackRate, 0.4 + motion * 0.65, 0.025);
+    this._smooth(this.grindBodyVoice.gain.gain, work * (0.11 + water * 0.17) * (0.94 + grain * 0.06), 0.012);
+    // A lost pointer event must not leave a stone-rubbing loop playing.
+    this._later('grind', 85, () => this._releaseGrind());
   }
 
   brush({ speed = 0, pressure = 0.5, wetness = 0.5 } = {}) {
@@ -95,12 +120,28 @@ export class TactileAudio {
     });
   }
 
-  drop() {
+  drop({ amount = 0.006, impact = 0.45 } = {}) {
     if (!this._ready()) return;
+    const quantity = this._unit(amount, 0.006);
+    if (quantity <= 0) return;
+    const now = this.context.currentTime;
+    // A tilted spout can deliver many tiny parcels in one animation frame.
+    // Bound voices without delaying the impact sound away from its contact.
+    if (now - this._lastDropAt < 0.045 || this._shots.size >= 10) return;
+    this._lastDropAt = now;
     this._wake();
-    this._tone(680, 250, 0.20, 0.24, 'sine');
-    this._tone(1460, 1140, 0.075, 0.055, 'sine', 0.008);
-    this._burst(0.045, 0.055, 1450, 0.7);
+    const size = Math.sqrt(Math.min(1, quantity / 0.008));
+    const strength = this._unit(impact, 0.45);
+    const source = this.context.createBufferSource();
+    source.buffer = this.waterBuffers[this._dropIndex++ % this.waterBuffers.length];
+    source.playbackRate.value = 1.22 - size * 0.31 + strength * 0.06;
+    const gain = this.context.createGain();
+    gain.gain.value = (0.07 + size * 0.15) * (0.45 + strength * 0.55);
+    source.connect(gain);
+    gain.connect(this.master);
+    this._trackShot(source, [source, gain]);
+    source.start(now);
+    source.stop(now + 0.24 / source.playbackRate.value + 0.01);
   }
 
   dip() {
@@ -158,8 +199,42 @@ export class TactileAudio {
       soft = soft * 0.86 + white * 0.14;
       samples[i] = soft * 1.5 + white * 0.18;
     }
-    this.grindVoice = this._noiseVoice(620, 0.85, 2000, 0);
+    this.grindVoice = this._noiseVoice(620, 0.7, 1500, 0);
+    this.grindBodyVoice = this._noiseVoice(220, 0.55, 750, 0.37);
     this.brushVoice = this._noiseVoice(1500, 0.55, 3600, 0.71);
+    // Short, irregular liquid impacts are generated once and reused. A muted
+    // noise contact leads into a heavily damped, low liquid resonance; there
+    // is no long oscillator sweep or identical electronic note on every drop.
+    this.waterBuffers = Array.from({ length: 5 }, (_, index) => this._waterBuffer(index));
+  }
+
+  _waterBuffer(index) {
+    const ctx = this.context;
+    const duration = 0.24;
+    const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * duration), ctx.sampleRate);
+    const samples = buffer.getChannelData(0);
+    const lowDecay = Math.exp(-2 * Math.PI * 330 / ctx.sampleRate);
+    const softDecay = Math.exp(-2 * Math.PI * 1950 / ctx.sampleRate);
+    const fundamental = 290 + index * 29;
+    let seed = (64037 + index * 9319) >>> 0;
+    let low = 0;
+    let soft = 0;
+    let phase = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const time = i / ctx.sampleRate;
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const white = seed / 2147483648 - 1;
+      low = low * lowDecay + white * (1 - lowDecay);
+      soft = soft * softDecay + white * (1 - softDecay);
+      phase += 2 * Math.PI * fundamental * (1 + time * 0.32) / ctx.sampleRate;
+      const contact = (soft - low) * Math.exp(-time * 65) * 0.54;
+      const body = low * Math.exp(-time * 27) * 1.3;
+      const bubble = Math.sin(phase) * Math.exp(-time * 58) * 0.21
+        + Math.sin(phase * 1.73 + index * 0.7) * Math.exp(-time * 83) * 0.065;
+      const envelope = (1 - Math.exp(-time * 1200)) * Math.min(1, (duration - time) / 0.025);
+      samples[i] = (contact + body + bubble) * envelope;
+    }
+    return buffer;
   }
 
   _noiseVoice(frequency, q, lowpass, offset) {
@@ -182,7 +257,7 @@ export class TactileAudio {
     soften.connect(gain);
     gain.connect(this.master);
     source.start(0, offset);
-    const voice = { source, filter, gain, nodes: [source, filter, soften, gain] };
+    const voice = { source, filter, soften, gain, nodes: [source, filter, soften, gain] };
     this._voices.push(voice);
     return voice;
   }
@@ -253,7 +328,9 @@ export class TactileAudio {
   _releaseGrind() {
     this._cancel('grind');
     this._grinding = false;
-    if (this.grindVoice) this._smooth(this.grindVoice.gain.gain, 0, 0.035);
+    this._lastGrindAt = null;
+    if (this.grindVoice) this._smooth(this.grindVoice.gain.gain, 0, 0.012);
+    if (this.grindBodyVoice) this._smooth(this.grindBodyVoice.gain.gain, 0, 0.012);
     this._idle();
   }
 
@@ -262,7 +339,10 @@ export class TactileAudio {
     this._timers.clear();
     this._grinding = false;
     this._brushing = false;
+    this._lastGrindAt = null;
+    this._lastDropAt = -Infinity;
     if (this.grindVoice) this._smooth(this.grindVoice.gain.gain, 0, 0.015);
+    if (this.grindBodyVoice) this._smooth(this.grindBodyVoice.gain.gain, 0, 0.015);
     if (this.brushVoice) this._smooth(this.brushVoice.gain.gain, 0, 0.015);
     for (const shot of this._shots) {
       shot.source.onended = null;

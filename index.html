@@ -25,8 +25,10 @@
   <link rel="preload" href="./assets/desk-wood.webp" as="image">
   <link rel="preload" href="./assets/hanji-fine.webp" as="image">
   <link rel="preload" href="./assets/inkstone.webp" as="image">
-  <link rel="stylesheet" href="./style.css?v=1.2.0">
-  <link rel="stylesheet" href="./brush-cursor.css?v=1.2.0">
+  <link rel="stylesheet" href="./style.css?v=1.3.0">
+  <link rel="stylesheet" href="./brush-cursor.css?v=1.3.0">
+  <link rel="stylesheet" href="./water-ritual.css?v=1.3.0">
+  <link rel="stylesheet" href="./grind-ritual.css?v=1.3.0">
 </head>
 <body class="preparing" aria-busy="true">
   <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
@@ -56,7 +58,7 @@
     <aside class="ink-station" aria-labelledby="station-title">
       <h1 id="station-title" class="sr-only">먹을 준비하는 도구</h1>
       <div class="tool-layout">
-        <button id="water-button" class="water-button object-tool" aria-label="연적: 짧게 눌러 한 방울, 길게 눌러 물 더 놓기" title="연적: 짧게 눌러 한 방울, 길게 눌러 물 더 놓기">
+        <button id="water-button" class="water-button object-tool" aria-label="연적 집기: 벼루 위로 끌어 기울여 물 붓기" title="연적을 벼루로 끌어 기울여 보세요">
           <img class="dropper-object" src="./assets/water-dropper.webp" alt="" draggable="false" aria-hidden="true">
           <span class="object-caption">연적</span>
         </button>
@@ -64,7 +66,7 @@
           <canvas id="inkstone" width="480" height="400" tabindex="0" aria-label="벼루. 물을 넣은 후 누른 채 문질러 먹을 갑니다. 키보드는 방향키 또는 스페이스를 누르세요."></canvas>
           <span id="stone-label" class="stone-caption">마른 벼루</span>
         </div>
-        <button id="grind-mode" class="grind-tool object-tool active" aria-label="먹봉으로 먹 갈기" aria-pressed="true" title="먹봉을 들고 벼루에서 문질러 보세요">
+        <button id="grind-mode" class="grind-tool object-tool active" aria-label="먹봉 집기: 벼루의 젖은 면으로 끌어 먹 갈기" aria-pressed="true" title="먹봉을 집어 벼루의 젖은 면에 대고 문질러 보세요">
           <img class="inkstick-object" src="./assets/inkstick.webp" alt="" draggable="false" aria-hidden="true">
           <span class="object-caption">먹봉</span>
         </button>
@@ -74,7 +76,7 @@
         </button>
         <button id="seal-button" class="seal-button object-tool" aria-label="낙관 찍기" title="낙관 찍기"><span class="seal-object" aria-hidden="true"><span>印</span></span><span class="object-caption">낙관</span></button>
       </div>
-      <div id="instruction-slip" class="instruction-slip"><p id="ritual-hint" class="ritual-hint" role="status" aria-live="polite">연적을 눌러 물을 놓으세요.</p></div>
+      <div id="instruction-slip" class="instruction-slip"><p id="ritual-hint" class="ritual-hint" role="status" aria-live="polite">연적을 집어 벼루 위로 옮겨 보세요.</p></div>
 
       <div class="sr-only" aria-live="off"><span id="ink-tone">먹을 기다리는 중</span><span id="density-text">준비 전</span><i id="density-meter"></i><span id="load-text">비어 있음</span><i id="load-meter"></i></div>
     </aside>
@@ -112,12 +114,12 @@
     <form method="dialog"><button class="dialog-close icon-button" aria-label="안내 닫기"><svg><use href="#i-close"/></svg></button></form>
     <h2>붓을 들기 전에</h2>
     <ol class="help-steps">
-      <li><h3>물을 놓습니다</h3><p>짧게 누르면 한 방울, 길게 누르면 물을 더 놓습니다. 물이 많을수록 같은 양의 먹도 옅어집니다.</p></li>
-      <li><h3>먹을 갑니다</h3><p>벼루의 젖은 부분에 먹봉을 대고 천천히 문질러 보세요. 물이 흐르며 먹 입자가 퍼집니다. 마른 부분을 문지를 때는 먼저 위쪽의 물에 먹봉을 적셔 주세요.</p></li>
+      <li><h3>연적을 기울입니다</h3><p>연적을 누른 채 벼루 위로 끌어 오세요. 벼루 안에서 아래로 움직이면 기울어져 물이 흐릅니다. 위로 되돌리면 물이 멈추고, 손을 떼면 연적을 내려놓습니다. 물이 많을수록 같은 양의 먹도 옅어집니다.</p></li>
+      <li><h3>먹봉을 집어 갑니다</h3><p>먹봉을 누른 채 젖은 벼루로 가져가 천천히 문질러 보세요. 닿은 부분에서 먹이 갈리고 물을 따라 퍼집니다. 벼루 밖으로 들어 올리거나 손을 떼면 갈림이 멈춥니다.</p></li>
       <li><h3>붓을 적십니다</h3><p>붓을 짧게 누르면 끝을 적시고, 길게 누르면 속까지 먹을 머금습니다. 여러 번 담가도 조금씩 더 채워집니다. 붓을 든 상태에서는 벼루의 먹에 직접 대고 있어도 됩니다.</p></li>
       <li><h3>한지에 그립니다</h3><p>종이 위를 누른 채 움직여 보세요. 젖은 붓은 번지고, 마른 붓은 결을 남깁니다.</p></li>
     </ol>
-    <p class="help-note">마우스는 움직임의 속도에, 펜은 필압에 반응합니다. 저장을 누르면 그림을 PNG 파일로 간직할 수 있습니다.</p>
+    <p class="help-note">연적은 Enter 또는 Space로 집고, ↑·↓로 기울이며 ←·→로 옮깁니다. Shift+↑·↓는 앞뒤 이동, Esc는 내려놓기입니다. 붓은 마우스의 이동 속도와 펜의 필압에 반응합니다. 저장하면 그림을 PNG 파일로 간직할 수 있습니다.</p>
     <p class="shortcuts">Ctrl / ⌘ + Z 되돌리기 · Ctrl / ⌘ + Shift + Z 다시 실행<br>[ / ] 붓 크기 · Esc 감상 모드 닫기</p>
     <form method="dialog"><button class="dialog-primary">시작하기</button></form>
   </dialog>
@@ -132,6 +134,6 @@
     </form>
   </dialog>
   <noscript>이 작업실은 브라우저의 JavaScript가 켜져 있어야 사용할 수 있습니다.</noscript>
-  <script type="module" src="./app.js?v=1.2.1"></script>
+  <script type="module" src="./app.js?v=1.3.0"></script>
 </body>
 </html>

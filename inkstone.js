@@ -1,5 +1,5 @@
-import { createInkState, inkMetrics, addWaterToInk, grindInk, loadBrushFromInk, clamp, WATER_DROP } from './ink-state.js?v=1.2.0';
-import { InkFluid } from './ink-fluid.js?v=1.2.0';
+import { createInkState, inkMetrics, addWaterToInk, grindInk, loadBrushFromInk, clamp, WATER_DROP } from './ink-state.js?v=1.3.0';
+import { InkFluid } from './ink-fluid.js?v=1.3.0';
 
 const W = 480;
 const H = 400;
@@ -73,6 +73,10 @@ export class Inkstone {
     if (!canvas.hasAttribute('tabindex')) canvas.tabIndex = 0;
     if (!canvas.hasAttribute('aria-label')) canvas.setAttribute('aria-label', '벼루. 물을 넣은 뒤 드래그하거나 방향키로 먹을 갈 수 있습니다. 붓 모드에서는 눌러 먹을 묻힙니다.');
     this.active = false;
+    this.directGrinding = false;
+    this.externalGrinding = false;
+    this.contactWetness = 0;
+    this.lastGrindingSpeed = 0;
     this.pointerId = null;
     this.point = { x: 239, y: 179 };
     this.target = { ...this.point };
@@ -200,7 +204,7 @@ export class Inkstone {
     }
   }
 
-  addWater(amount = WATER_DROP, point = null) {
+  addWater(amount = WATER_DROP, point = null, { instant = false, impact = .2 } = {}) {
     if (this.state.water >= 0.999999) {
       this.hint('벼루에 물이 충분합니다. 이제 먹을 갈아 보세요.');
       return this.getState();
@@ -211,7 +215,14 @@ export class Inkstone {
     if (accepted <= 0) return this.getState();
     this.waterAt = performance.now();
     const well = point && Number.isFinite(point.x) && Number.isFinite(point.y) ? this.constrain(point) : this.grindCenter();
-    this.drops.push({ x: well.x, y: well.y, amount: accepted, time: this.waterAt, duration: this.reducedMotion ? 0 : 280 });
+    if (instant) {
+      // The hand-held dropper has already shown this drop's flight. Transfer
+      // its material once, on impact, rather than launch a second animation.
+      this.fluid.addWater(accepted, well.x, well.y);
+      this.fluid.impulse(well.x, well.y, Math.sqrt(accepted) * (.07 + clamp(impact) * .29));
+    } else {
+      this.drops.push({ x: well.x, y: well.y, amount: accepted, time: this.waterAt, duration: this.reducedMotion ? 0 : 280 });
+    }
     this.wakeUntil = this.waterAt + 9000;
     this.emit();
     this.invalidate();
@@ -313,30 +324,57 @@ export class Inkstone {
       else this.dip({ point: this.constrain(point) });
       return;
     }
-    if (this.state.water < 0.008) {
-      this.hint('연적에서 물을 한 방울 떨어뜨린 뒤 먹을 갈아 주세요.');
-      return;
-    }
-    this.active = true;
+    this.beginGrinding(point, { pressure: event.pointerType === 'pen' ? clamp(event.pressure) : .7 });
     this.pointerId = event.pointerId;
-    this.flushDrops();
-    this.target = this.constrain(point);
-    const local = this.fluid.sample(this.target.x, this.target.y);
-    // A dry grinding bed is first wetted by the inkstick's dipped end.
-    // The short travel from the reservoir carries actual water, not a decal.
-    this.point = local.wetness > .2 ? { ...this.target } : this.getDipPoint();
-    this.velocity = { x: 0, y: 0 };
-    this.fluid.pickUp(this.point.x, this.point.y);
-    this.pressure = event.pointerType === 'pen' ? clamp(event.pressure, 0, 1) : .7;
-    this.lastMove = this.lastInput = performance.now();
-    this.wakeUntil = this.lastInput + 9000;
     this.canvas.setPointerCapture?.(event.pointerId);
     this.canvas.style.cursor = 'grabbing';
-    this.options.onGrinding?.({ speed: 0, active: true });
+  }
+
+  beginGrinding(point, { pressure = .7, external = false } = {}) {
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || !this.inside(point)) return false;
+    this.stop();
+    this.flushDrops();
+    this.state.mode = 'grind';
+    this.active = true;
+    this.directGrinding = true;
+    this.externalGrinding = external;
+    this.target = this.constrain(point);
+    // The end touches where it is placed. A dry bed must be wetted by actually
+    // passing through water; it never borrows a distant reservoir's position.
+    this.point = { ...this.target };
+    this.pressure = clamp(pressure);
+    this.velocity = { x: 0, y: 0 };
+    this.fluid.pickUp(this.point.x, this.point.y);
+    this.contactWetness = clamp(this.fluid.sample(this.point.x, this.point.y).wetness + this.fluid.carriedWater / (this.fluid.capacity * .003));
+    this.lastMove = this.lastInput = performance.now();
+    this.wakeUntil = this.lastInput + 9000;
+    this.lastGrindingSpeed = 0;
+    this.options.onGrinding?.({ speed: 0, pressure: this.pressure, wetness: this.contactWetness, active: true });
+    this.emit();
+    if (this.state.water < .008) this.hint('벼루에 물을 놓고, 젖은 곳에서 먹봉을 천천히 문질러 보세요.');
+    this.invalidate();
+    return true;
+  }
+
+  moveGrinding(point, pressure = .7, elapsed = 16) {
+    if (!this.active || !this.directGrinding || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
+    const now = performance.now();
+    const next = this.constrain(point);
+    const old = { ...this.point };
+    this.target = { ...next };
+    this.point = next;
+    this.pressure = clamp(pressure);
+    if (Math.hypot(next.x - old.x, next.y - old.y) < .025) return;
+    this.lastInput = now;
+    this.wakeUntil = now + 9000;
+    this.applyGrindingSegment(old, next, clamp(elapsed / 1000, .004, .3), now);
     this.invalidate();
   }
 
+  endGrinding() { if (this.active) this.stop(); }
+
   rub(point, pressure = 0.7, elapsed = 20) {
+    if (this.directGrinding) { this.moveGrinding(point, pressure, elapsed); return; }
     this.target = this.constrain(point);
     this.pressure = clamp(pressure);
     this.lastInput = performance.now();
@@ -373,6 +411,9 @@ export class Inkstone {
     const wasActive = this.active;
     const pointer = this.pointerId;
     this.active = false;
+    this.directGrinding = false;
+    this.externalGrinding = false;
+    this.lastGrindingSpeed = 0;
     this.velocity = { x: 0, y: 0 };
     this.fluid.releaseTool(this.point.x, this.point.y);
     this.pointerId = null;
@@ -385,7 +426,7 @@ export class Inkstone {
     if (this.keyboardBrush) { this.keyboardBrush = false; this.brushEvent('end', this.getDipPoint()); }
     if (pointer !== null && this.canvas.hasPointerCapture?.(pointer)) this.canvas.releasePointerCapture(pointer);
     this.canvas.style.cursor = this.state.mode === 'brush' ? 'pointer' : 'grab';
-    if (wasActive) { this.options.onGrinding?.({ speed: 0, active: false }); this.emit(); }
+    if (wasActive) { this.options.onGrinding?.({ speed: 0, wetness: this.contactWetness, active: false }); this.emit(); }
     this.invalidate();
   }
 
@@ -402,7 +443,10 @@ export class Inkstone {
       return;
     }
     if (this.state.water < 0.008) { this.hint('먼저 물을 한 방울 넣어 주세요.'); return; }
-    if (!this.active) { this.flushDrops(); this.point = this.getDipPoint(); this.keyboardCenter = { ...this.point }; this.fluid.pickUp(this.point.x, this.point.y); }
+    if (!this.active) {
+      this.flushDrops(); this.point = this.getDipPoint(); this.keyboardCenter = { ...this.point }; this.fluid.pickUp(this.point.x, this.point.y);
+      this.directGrinding = false; this.externalGrinding = false;
+    }
     this.active = true;
     this.keyboardPhase += 0.48;
     this.rub({ x: this.keyboardCenter.x + Math.cos(this.keyboardPhase) * 27, y: this.keyboardCenter.y + Math.sin(this.keyboardPhase) * 18 }, 0.7, event.repeat ? 35 : 80);
@@ -419,13 +463,21 @@ export class Inkstone {
 
   advanceTool(dt, now) {
     if (!this.active) return;
+    if (this.directGrinding) {
+      // Pointer travel, rather than the display frame rate, does the work.
+      // Stillness stops friction audio even when the stick remains in contact.
+      if (this.lastGrindingSpeed && now - this.lastInput > 85) {
+        this.lastGrindingSpeed = 0;
+        this.options.onGrinding?.({ speed: 0, pressure: this.pressure, wetness: this.contactWetness, active: true });
+      }
+      return;
+    }
     const material = inkMetrics(this.state);
     const dx = this.target.x - this.point.x, dy = this.target.y - this.point.y;
     const old = { ...this.point };
     const local = this.fluid.sample(old.x, old.y);
     const carried = this.fluid.carriedWater / (this.fluid.capacity * .003);
     const wetness = clamp(local.wetness + carried);
-    const grit = .9 + Math.sin(old.x * .83 + old.y * .57) * Math.cos(old.x * .31 - old.y * .41) * .07;
     const drag = 21 + material.resistance * 7 + (1 - wetness) * 8;
     const damping = Math.exp(-drag * dt);
     this.velocity.x = (this.velocity.x + dx * 880 * dt) * damping;
@@ -434,16 +486,39 @@ export class Inkstone {
     const distance = Math.hypot(next.x - old.x, next.y - old.y);
     this.point = next;
     if (distance < .025) return;
+    this.applyGrindingSegment(old, next, dt, now);
+  }
+
+  applyGrindingSegment(from, to, dt, now) {
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance < .025) return;
     const speed = distance / Math.max(.001, dt);
-    this.fluid.wetContact(next.x, next.y, distance);
-    const before = this.state.pigment;
-    this.state = grindInk(this.state, { distance, speed, pressure: this.pressure, contactWetness: wetness, friction: grit });
-    this.fluid.addPigment(this.state.pigment - before, next.x, next.y, 6 + this.pressure * 5);
-    this.fluid.stir(next.x, next.y, this.velocity.x, this.velocity.y, this.pressure, dt);
+    this.velocity.x = dx / Math.max(.001, dt);
+    this.velocity.y = dy / Math.max(.001, dt);
+    // Sampling the path prevents a fast input event from carrying the end
+    // straight over a puddle without picking it up, or staining a dry gap.
+    const steps = Math.max(1, Math.ceil(distance / 2.7));
+    const stepDistance = distance / steps;
+    let wetness = 0;
+    for (let i = 1; i <= steps; i++) {
+      const x = from.x + dx * i / steps, y = from.y + dy * i / steps;
+      this.fluid.wetContact(x, y, stepDistance);
+      const local = this.fluid.sample(x, y);
+      const carried = this.fluid.carriedWater / (this.fluid.capacity * .003);
+      wetness = clamp(local.wetness + carried);
+      const grit = .9 + Math.sin(x * .83 + y * .57) * Math.cos(x * .31 - y * .41) * .07;
+      const before = this.state.pigment;
+      this.state = grindInk(this.state, { distance: stepDistance, speed, pressure: this.pressure, contactWetness: wetness, friction: grit });
+      this.fluid.addPigment(this.state.pigment - before, x, y, 5.5 + this.pressure * 3.7);
+      this.fluid.stir(x, y, this.velocity.x, this.velocity.y, this.pressure, dt / steps);
+    }
+    this.contactWetness = wetness;
+    this.lastGrindingSpeed = speed;
     const desiredAngle = -.12 + clamp(this.velocity.x / 1100, -.09, .09) + clamp(this.velocity.y / 1400, -.045, .045);
     this.angle += (desiredAngle - this.angle) * (1 - Math.exp(-dt * 12));
     if (now - this.lastEmit > 65) { this.emit(); this.lastEmit = now; }
-    this.options.onGrinding?.({ speed: Math.min(1500, speed), pressure: this.pressure, resistance: material.resistance, active: true });
+    this.options.onGrinding?.({ speed: Math.min(1500, speed), pressure: this.pressure, resistance: inkMetrics(this.state).resistance, wetness, active: true });
   }
 
   invalidate() {
@@ -460,7 +535,7 @@ export class Inkstone {
       this.fluid.step(dt);
       this.draw(now);
       const toolMoving = this.active && Math.hypot(this.target.x - this.point.x, this.target.y - this.point.y) > .1;
-      const moving = toolMoving || this.drops.length || (now < this.wakeUntil && this.fluid.activity > .0003);
+      const moving = toolMoving || this.drops.length || (this.active && now - this.lastInput < 120) || (now < this.wakeUntil && this.fluid.activity > .0003);
       if (moving) this.invalidate();
       else this.lastTick = 0;
     });
@@ -572,7 +647,7 @@ export class Inkstone {
     ctx.fillText('먹', 238, 361);
     }
 
-    // The photo is the complete dry body. Only material and movement are added.
+    // The material asset is the dry body; the liquid is computed separately.
     ctx.save();
     this.basinPath(ctx);
     ctx.clip();
@@ -580,7 +655,7 @@ export class Inkstone {
     ctx.restore();
 
     if (state.mode === 'grind') {
-      if (this.active) this.drawStick(ctx, this.point.x, this.point.y, this.angle, true);
+      if (this.active && !this.externalGrinding) this.drawStick(ctx, this.point.x, this.point.y, this.angle, true);
       else if (!this.stoneImage) this.drawStick(ctx, 356, 139, -0.3, false);
     } else {
       if (!this.stoneImage) this.drawStick(ctx, 387, 319, 0.06, false);
