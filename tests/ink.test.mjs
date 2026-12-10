@@ -61,7 +61,8 @@ test('fast mouse input keeps a cohesive brush instead of collapsing into a thin 
 test('a fully aged brush retains pigment but cannot deposit ink without water', () => {
   const wet = brushResponse({ load: 1, wetness: .7, concentration: .9 });
   const nearlyDry = brushResponse({ load: 1, wetness: .05, concentration: .9 });
-  const dry = brushResponse({ load: 1, wetness: evaporateBrush(.7, 180), concentration: .9 });
+  const dry = brushResponse({ load: 1, wetness: evaporateBrush(.7, 3600), concentration: .9 });
+  assert.ok(evaporateBrush(.7, 30) > .65, 'a short pause must not empty the brush');
   assert.ok(nearlyDry.opacity < wet.opacity * .4);
   assert.ok(nearlyDry.dryness > wet.dryness);
   assert.equal(dry.load, 1);

@@ -88,3 +88,15 @@ test('strong impulses remain finite, nonnegative and inside the stone', () => {
   fluid.reset();
   assert.deepEqual(fluid.totals(), { water: 0, pigment: 0, wetCells: 0, energy: 0 });
 });
+
+test('a dose on the grinding land can be found for dipping without mistaking dry stone for water', () => {
+  const fluid = new InkFluid();
+  const emptyPoint = fluid.wettestPoint();
+  assert.equal(fluid.sample(emptyPoint.x, emptyPoint.y).depth, 0);
+  fluid.addWater(.045, 239, 179);
+  settle(fluid, 180);
+  const point = fluid.wettestPoint();
+  assert.ok(point.y > 120, 'the first water is on the land, not an unrelated fixed well coordinate');
+  assert.ok(fluid.sample(point.x, point.y).depth > .012);
+  close(fluid.totals().water, .045);
+});

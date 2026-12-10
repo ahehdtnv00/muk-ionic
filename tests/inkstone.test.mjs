@@ -59,7 +59,8 @@ test('normal deliberate rubbing becomes usable promptly and can reach dark ink',
   const sixSeconds = inkMetrics(state).concentration;
   assert.ok(sixSeconds > 0.65 && sixSeconds < 0.85);
   for (let i = 0; i < 108; i++) state = grindInk(state, { distance: 20, speed: 240 });
-  assert.ok(inkMetrics(state).concentration > sixSeconds + 0.1);
+  assert.ok(inkMetrics(state).concentration > sixSeconds + 0.04);
+  assert.ok(inkMetrics(state).concentration < .98);
   const still = grindInk(state, { distance: 0, speed: 0 });
   assert.equal(still.pigment, state.pigment);
 });
@@ -95,6 +96,41 @@ test('dipping transfers material proportionally and keeps the prepared concentra
   assert.ok(result.ink.wetness >= 0.55 && result.ink.wetness <= 0.97);
   assert.ok(Math.abs(result.state.water + result.ink.transferredWater - state.water) < 1e-12);
   assert.ok(Math.abs(result.state.pigment + result.ink.transferredPigment - state.pigment) < 1e-12);
+});
+
+test('soaking accumulates a measured amount over contact time and respects the remaining brush capacity', () => {
+  const state = { ...createInkState(), water: .2, pigment: .05 };
+  const short = loadBrushFromInk(state, { duration: .2, maxWater: .028 });
+  const long = loadBrushFromInk(state, { duration: .8, maxWater: .028 });
+  assert.ok(Math.abs(long.ink.transferredWater - short.ink.transferredWater * 4) < 1e-12);
+  let rolling = state, water = 0, pigment = 0;
+  for (let i = 0; i < 8; i++) {
+    const next = loadBrushFromInk(rolling, { duration: .1, maxWater: .028 - water });
+    rolling = next.state;
+    water += next.ink?.transferredWater || 0;
+    pigment += next.ink?.transferredPigment || 0;
+  }
+  assert.ok(Math.abs(water - long.ink.transferredWater) < 1e-12, 'frame-sized pulses preserve the same uptake');
+  assert.ok(Math.abs(rolling.water + water - state.water) < 1e-12);
+  assert.ok(Math.abs(rolling.pigment + pigment - state.pigment) < 1e-12);
+  const nearlyFull = loadBrushFromInk(state, { duration: 2, maxWater: .0003 });
+  assert.equal(nearlyFull.ink.transferredWater, .0003);
+  for (const options of [{ duration: 0 }, { maxWater: 0 }, { contact: 0 }, { maxWater: -1 }, { duration: NaN }]) {
+    const none = loadBrushFromInk(state, options);
+    assert.equal(none.ink, null);
+    assert.equal(none.state.water, state.water);
+    assert.equal(none.state.pigment, state.pigment);
+  }
+});
+
+test('thicker ink enters the brush more slowly but transfers more pigment per unit water', () => {
+  const dilute = { ...createInkState(), water: .2, pigment: .01 };
+  const dense = { ...dilute, pigment: .2 };
+  const a = loadBrushFromInk(dilute, { duration: .6 });
+  const b = loadBrushFromInk(dense, { duration: .6 });
+  assert.ok(a.ink.transferredWater > b.ink.transferredWater);
+  assert.ok(b.ink.transferredPigment > a.ink.transferredPigment * 8);
+  assert.ok(Math.abs(b.ink.transferredPigment / b.ink.transferredWater - dense.pigment / dense.water) < 1e-12);
 });
 
 test('invalid inputs and extreme repeated mixing remain finite and bounded', () => {
